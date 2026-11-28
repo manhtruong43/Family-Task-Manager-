@@ -195,6 +195,7 @@ class FamilyRepository @Inject constructor(
         remainingSoleParentId: String? = null
     ) {
         familyDao.clearUserFamily(memberId)
+        database.taskSubmissionDao().cancelForDepartingMember(familyId, memberId)
         familyDao.releaseUnfinishedTasks(familyId, memberId)
         familyDao.releaseSchedules(familyId, memberId)
         if (remainingSoleParentId != null) familyDao.releaseSchedules(familyId, remainingSoleParentId)

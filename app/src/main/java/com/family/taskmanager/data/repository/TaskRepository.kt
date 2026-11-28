@@ -12,6 +12,9 @@ import com.family.taskmanager.data.local.UserDao
 import com.family.taskmanager.data.model.NotificationItem
 import com.family.taskmanager.data.model.Task
 import com.family.taskmanager.data.model.TaskApproval
+import com.family.taskmanager.data.model.TaskSubmission
+import com.family.taskmanager.data.model.SubmissionStatus
+import com.family.taskmanager.data.model.FlexibleWorkDates
 import com.family.taskmanager.data.model.TaskMode
 import com.family.taskmanager.data.model.TaskPriority
 import com.family.taskmanager.data.model.TaskReaction
@@ -51,6 +54,12 @@ class TaskRepository @Inject constructor(
     }
 
     private val proofImageStorage = ProofImageStorage(context)
+    private var clockOverride: java.time.Clock? = null
+    /** Mặc định lấy lại múi giờ máy mỗi lần; clock được gán trong test giữ nguyên zone của test. */
+    internal var clock: java.time.Clock
+        get() = clockOverride ?: java.time.Clock.systemDefaultZone()
+        set(value) { clockOverride = value }
+    private fun workDay(): Long = java.time.LocalDate.now(clock).toEpochDay()
 
     /** Cho phép bài kiểm thử giả lập việc gửi push hệ thống và quan sát log lỗi sau commit. */
     internal var systemPushSender: (title: String, message: String) -> Unit = { title, message ->
@@ -68,6 +77,9 @@ class TaskRepository @Inject constructor(
 
     fun getApprovalsByFamily(familyId: String): Flow<List<TaskApproval>> =
         database.taskApprovalDao().observeByFamily(familyId)
+
+    fun getSubmissionsByTask(taskId: String, familyId: String): Flow<List<TaskSubmission>> =
+        database.taskSubmissionDao().observe(taskId, familyId)
 
     fun getTasksByUser(userId: String): Flow<List<Task>> =
         taskDao.getTasksByUser(userId)
@@ -117,7 +129,8 @@ class TaskRepository @Inject constructor(
                 result = TaskActionResult.NOT_ALLOWED
                 return@withTransaction null
             }
-            val now = System.currentTimeMillis()
+            val actionClock = clock
+            val now = actionClock.millis()
             if (task.title.isBlank() || task.points !in 0..MAX_TASK_POINTS ||
                 (task.deadlineTimestamp != 0L && task.deadlineTimestamp <= now) ||
                 !isValidTaskModeConfig(task.taskMode, task.targetCount, task.reminderLeadMinutes)
@@ -149,6 +162,12 @@ class TaskRepository @Inject constructor(
                 null
             }
 
+            if (task.isFlexibleWeekly && task.deadlineTimestamp != 0L &&
+                FlexibleWorkDates.countAvailable(now, task.deadlineTimestamp, actionClock.zone) < task.targetCount) {
+                result = TaskActionResult.INSUFFICIENT_WORK_DAYS
+                return@withTransaction null
+            }
+
             // Không giao đích danh = việc chung "ai làm cũng được"
             // Luôn lấy createdByUserId và assignedToUserName từ DB để đảm bảo chính xác
             val toInsert = task.copy(
@@ -160,6 +179,7 @@ class TaskRepository @Inject constructor(
                 assignedToUserName = assignee?.name.orEmpty(),
                 openToAll = assignee == null,
                 completedCount = 0,
+                pendingSubmissionCount = 0,
                 reminderGeneration = 0L,
                 targetCount = if (task.taskMode == TaskMode.FLEXIBLE_WEEKLY) task.targetCount else 1
             )
@@ -188,7 +208,8 @@ class TaskRepository @Inject constructor(
                 result = TaskActionResult.NOT_ALLOWED
                 return@withTransaction null
             }
-            val now = System.currentTimeMillis()
+            val actionClock = clock
+            val now = actionClock.millis()
             if (template.title.isBlank() || template.points !in 0..MAX_TASK_POINTS || ids.isEmpty() ||
                 (template.deadlineTimestamp != 0L && template.deadlineTimestamp <= now) ||
                 !isValidTaskModeConfig(template.taskMode, template.targetCount, template.reminderLeadMinutes)
@@ -208,6 +229,11 @@ class TaskRepository @Inject constructor(
                 return@withTransaction null
             }
 
+            if (template.isFlexibleWeekly && template.deadlineTimestamp != 0L &&
+                FlexibleWorkDates.countAvailable(now, template.deadlineTimestamp, actionClock.zone) < template.targetCount) {
+                result = TaskActionResult.INSUFFICIENT_WORK_DAYS
+                return@withTransaction null
+            }
             val tasks = assignees.filterNotNull().map { assignee ->
                 template.copy(
                     id = UUID.randomUUID().toString(),
@@ -220,6 +246,7 @@ class TaskRepository @Inject constructor(
                     status = TaskStatus.TODO,
                     openToAll = false,
                     completedCount = 0,
+                    pendingSubmissionCount = 0,
                     reminderGeneration = 0L,
                     proofImageUrl = "",
                     proofNote = "",
@@ -329,6 +356,7 @@ class TaskRepository @Inject constructor(
                 return@withTransaction null
             }
             val task = taskDao.getTaskById(taskId)
+            val submittedDay = workDay()
             val hasReviewer = task != null && (
                 freshActor.role != UserRole.ADMIN || hasOtherAdminInFamily(task.familyId, freshActor.id)
                 )
@@ -341,25 +369,53 @@ class TaskRepository @Inject constructor(
                     result = TaskActionResult.NOT_ALLOWED
                     null
                 }
-                task.status !in SUBMITTABLE_STATUSES -> {
+                task.status !in SUBMITTABLE_STATUSES && !(task.isFlexibleWeekly && task.status == TaskStatus.PENDING_APPROVAL) -> {
                     result = TaskActionResult.INVALID_STATE
                     null
                 }
+                task.isFlexibleWeekly && database.taskApprovalDao().hasApprovedWorkOnDay(task.id, freshActor.id, submittedDay) -> {
+                    result = TaskActionResult.DAILY_LIMIT_REACHED
+                    null
+                }
                 else -> {
-                    oldProofImages = task.getProofImageList()
-                    // Việc của cả nhà: người nộp trở thành người thực hiện (và là người nhận điểm)
+                    // Việc linh hoạt giữ từng lượt riêng, không ghi đè ảnh của ngày đang chờ duyệt.
                     val isUnassigned = task.assignedToUserId.isEmpty()
-                    val updated = task.copy(
-                        status = TaskStatus.PENDING_APPROVAL,
-                        proofImageUrl = proofUrl,
-                        proofNote = note.trim(),
+                    val bound = task.copy(
                         assignedToUserId = if (isUnassigned) freshActor.id else task.assignedToUserId,
                         assignedToUserName = if (isUnassigned) freshActor.name else task.assignedToUserName,
-                        openToAll = task.taskMode != TaskMode.FLEXIBLE_WEEKLY && (task.openToAll || isUnassigned),
-                        submissionRevision = task.submissionRevision + 1,
                         reminderGeneration = if (isUnassigned) task.reminderGeneration + 1 else task.reminderGeneration
                     )
-                    taskDao.updateTask(updated)
+                    val updated = if (task.isFlexibleWeekly) {
+                        ensureLegacyFlexibleSubmissionInTx(task)
+                        val submissions = database.taskSubmissionDao()
+                        val pending = submissions.pending(task.id, bound.reminderGeneration, freshActor.id)
+                        if (pending.any { it.workEpochDay == submittedDay }) {
+                            result = TaskActionResult.DAILY_LIMIT_REACHED
+                            return@withTransaction null
+                        }
+                        if (task.completedCount + pending.size >= task.targetCount) {
+                            result = TaskActionResult.INVALID_STATE
+                            return@withTransaction null
+                        }
+                        val revision = maxOf(task.submissionRevision, submissions.maxRevision(task.id)) + 1
+                        submissions.insert(TaskSubmission(
+                            taskId = task.id, revision = revision, familyId = task.familyId,
+                            userId = freshActor.id, workerName = freshActor.name,
+                            generation = bound.reminderGeneration, workEpochDay = submittedDay,
+                            proofImageUrl = proofUrl, proofNote = note.trim(), points = task.points,
+                            submittedAt = clock.millis()
+                        ))
+                        refreshFlexibleTaskInTx(bound.copy(openToAll = false))
+                    } else {
+                        oldProofImages = task.getProofImageList()
+                        bound.copy(
+                            status = TaskStatus.PENDING_APPROVAL,
+                            proofImageUrl = proofUrl, proofNote = note.trim(),
+                            proofSubmittedEpochDay = submittedDay,
+                            openToAll = task.openToAll || isUnassigned,
+                            submissionRevision = task.submissionRevision + 1
+                        ).also { taskDao.updateTask(it) }
+                    }
 
                     val recipients = userDao.getUsersByRoleSync(updated.familyId, UserRole.ADMIN)
                         .map { it.id }
@@ -397,93 +453,33 @@ class TaskRepository @Inject constructor(
         val res = ServiceLocale.localizedContext(context)
         var denied: TaskActionResult? = null
         var pendingPush: PendingPush? = null
-        var staleProofsToDelete: List<String> = emptyList()
         database.withTransaction<Task?> {
             val freshActor = userDao.getUserByIdSync(actor.id)
             val currentTask = taskDao.getTaskById(task.id)
+            if (currentTask?.isFlexibleWeekly == true) {
+                val review = reviewFlexibleInTx(currentTask, task, freshActor, approve = true, res = res)
+                denied = review.result
+                pendingPush = review.push
+                return@withTransaction review.task
+            }
             denied = reviewError(freshActor, currentTask, task)
             if (denied != null) return@withTransaction null
 
             val verifiedTask = currentTask!!
             val targetUserId = verifiedTask.assignedToUserId
-
-            if (!verifiedTask.isFlexibleWeekly) {
-                // Chỉ chuyển sang COMPLETED khi đang PENDING_APPROVAL -> bấm 2 lần chỉ cộng điểm 1 lần
-                val rowsUpdated = taskDao.updateTaskStatusConditional(
-                    taskId = task.id,
-                    expectedStatus = TaskStatus.PENDING_APPROVAL,
-                    newStatus = TaskStatus.COMPLETED
-                )
-                if (rowsUpdated <= 0) return@withTransaction null
-                recordApprovalInTx(verifiedTask)
-
-                if (targetUserId.isNotEmpty() && verifiedTask.points > 0) {
-                    userDao.addPoints(targetUserId, verifiedTask.points)
-                    pendingPush = insertNotificationsInTx(
-                        listOf(targetUserId),
-                        res.getString(R.string.tk_noti_approved_title),
-                        res.getString(R.string.tk_noti_approved_message, verifiedTask.points, verifiedTask.title)
-                    )
-                }
-                verifiedTask.copy(status = TaskStatus.COMPLETED)
-            } else {
-                // Việc linh hoạt trong tuần: duyệt từng lượt cho tới khi đạt đủ targetCount
-                val nextCompleted = (verifiedTask.completedCount + 1).coerceAtMost(verifiedTask.targetCount)
-                val isFinalRound = nextCompleted >= verifiedTask.targetCount
-                val updatedTask = if (isFinalRound) {
-                    verifiedTask.copy(
-                        status = TaskStatus.COMPLETED,
-                        completedCount = nextCompleted,
-                        openToAll = false
-                    )
-                } else {
-                    staleProofsToDelete = verifiedTask.getProofImageList()
-                    verifiedTask.copy(
-                        status = TaskStatus.TODO,
-                        completedCount = nextCompleted,
-                        proofImageUrl = "",
-                        proofNote = "",
-                        openToAll = false
-                    )
-                }
-                taskDao.updateTask(updatedTask)
-                recordApprovalInTx(verifiedTask)
-
-                if (targetUserId.isNotEmpty() && verifiedTask.points > 0) {
-                    userDao.addPoints(targetUserId, verifiedTask.points)
-                }
-                if (targetUserId.isNotEmpty()) {
-                    val remaining = (verifiedTask.targetCount - nextCompleted).coerceAtLeast(0)
-                    val title = res.getString(
-                        if (isFinalRound) R.string.tk_noti_approved_title else R.string.tk_noti_flex_progress_title
-                    )
-                    val message = if (isFinalRound) {
-                        res.getString(
-                            R.string.tk_noti_flex_completed_message,
-                            nextCompleted,
-                            verifiedTask.targetCount,
-                            verifiedTask.title,
-                            verifiedTask.points
-                        )
-                    } else {
-                        res.getString(
-                            R.string.tk_noti_flex_progress_message,
-                            nextCompleted,
-                            verifiedTask.targetCount,
-                            verifiedTask.title,
-                            verifiedTask.points,
-                            remaining
-                        )
-                    }
-                    pendingPush = insertNotificationsInTx(listOf(targetUserId), title, message)
-                }
-                updatedTask
+            val rowsUpdated = taskDao.updateTaskStatusConditional(task.id,
+                TaskStatus.PENDING_APPROVAL, TaskStatus.COMPLETED)
+            if (rowsUpdated <= 0) return@withTransaction null
+            recordApprovalInTx(verifiedTask)
+            if (targetUserId.isNotEmpty() && verifiedTask.points > 0) {
+                userDao.addPoints(targetUserId, verifiedTask.points)
+                pendingPush = insertNotificationsInTx(listOf(targetUserId),
+                    res.getString(R.string.tk_noti_approved_title),
+                    res.getString(R.string.tk_noti_approved_message, verifiedTask.points, verifiedTask.title))
             }
+            verifiedTask.copy(status = TaskStatus.COMPLETED)
         } ?: return denied ?: TaskActionResult.INVALID_STATE
 
-        if (staleProofsToDelete.isNotEmpty()) {
-            deleteProofFilesSafely(staleProofsToDelete)
-        }
         // Thông báo đẩy hệ thống là việc ngoài DB nên chỉ gửi sau khi transaction đã commit
         sendSystemPushSafely(pendingPush)
         return TaskActionResult.SUCCESS
@@ -498,7 +494,14 @@ class TaskRepository @Inject constructor(
         var pendingPush: PendingPush? = null
         database.withTransaction<Task?> {
             val freshActor = userDao.getUserByIdSync(actor.id)
-            denied = reviewError(freshActor, taskDao.getTaskById(task.id), task)
+            val currentTask = taskDao.getTaskById(task.id)
+            if (currentTask?.isFlexibleWeekly == true) {
+                val review = reviewFlexibleInTx(currentTask, task, freshActor, approve = false, res = res)
+                denied = review.result
+                pendingPush = review.push
+                return@withTransaction review.task
+            }
+            denied = reviewError(freshActor, currentTask, task)
             if (denied != null) return@withTransaction null
             val rowsUpdated = taskDao.updateTaskStatusConditional(
                 taskId = task.id,
@@ -578,7 +581,8 @@ class TaskRepository @Inject constructor(
             val hasReviewerForNewAssignee = newAssignee != null && (
                 newAssignee!!.role != UserRole.ADMIN || hasOtherAdminInFamily(freshActor.familyId, newAssignee!!.id)
                 )
-            val now = System.currentTimeMillis()
+            val actionClock = clock
+            val now = actionClock.millis()
             val nextTargetCount = targetCount ?: task?.targetCount ?: 1
             val nextLeadMinutes = reminderLeadMinutes ?: task?.reminderLeadMinutes ?: Task.DEFAULT_REMINDER_LEAD_MINUTES
             val error = when {
@@ -609,6 +613,16 @@ class TaskRepository @Inject constructor(
             val current = task!!
             before = current
             val assigneeChanged = newAssigneeId != current.assignedToUserId
+            val planningChanged = assigneeChanged || deadlineTimestamp != current.deadlineTimestamp || nextTargetCount != current.targetCount
+            if (current.isFlexibleWeekly && planningChanged && deadlineTimestamp != 0L) {
+                val remaining = (nextTargetCount - current.completedCount).coerceAtLeast(0)
+                val creditedDays = database.taskApprovalDao()
+                    .getApprovedWorkDays(current.id, newAssigneeId).toSet()
+                if (FlexibleWorkDates.countAvailable(now, deadlineTimestamp, actionClock.zone, creditedDays, remaining) < remaining) {
+                    result = TaskActionResult.INSUFFICIENT_WORK_DAYS
+                    return@withTransaction null
+                }
+            }
             val nextOpenToAll = when {
                 newAssigneeId.isEmpty() -> true
                 openToAll != null -> openToAll
@@ -662,7 +676,7 @@ class TaskRepository @Inject constructor(
 
         // Dọn ảnh minh chứng cũ và gửi thông báo đẩy sau khi transaction đã commit
         val old = before
-        if (old != null && old.assignedToUserId != after.assignedToUserId) {
+        if (old != null && !old.isFlexibleWeekly && old.assignedToUserId != after.assignedToUserId) {
             val oldProofs = old.getProofImageList()
             if (oldProofs.isNotEmpty()) {
                 deleteProofFilesSafely(oldProofs)
@@ -680,6 +694,7 @@ class TaskRepository @Inject constructor(
         val res = ServiceLocale.localizedContext(context)
         var result = TaskActionResult.SUCCESS
         var pendingPush: PendingPush? = null
+        var submissionProofs: List<String> = emptyList()
         val cancelled = database.withTransaction<Task?> {
             val freshActor = userDao.getUserByIdSync(actor.id)
             if (freshActor == null) {
@@ -699,6 +714,8 @@ class TaskRepository @Inject constructor(
             }
             val current = task!!
             val receivers = receiversOf(current).filter { it != freshActor.id }
+            submissionProofs = database.taskSubmissionDao().getForTask(current.id)
+                .flatMap { it.proofImageUrl.split(",").filter(String::isNotBlank) }
             taskReactionDao.deleteReactionsOfTask(current.id)
             taskDao.deleteTask(current)
             pendingPush = insertNotificationsInTx(
@@ -710,13 +727,106 @@ class TaskRepository @Inject constructor(
         } ?: return result
 
         // Xóa đúng bộ ảnh minh chứng gắn với bản ghi vừa xóa trong transaction
-        val proofPaths = cancelled.getProofImageList()
+        val proofPaths = (cancelled.getProofImageList() + submissionProofs).distinct()
         if (proofPaths.isNotEmpty()) {
             deleteProofFilesSafely(proofPaths)
         }
 
         sendSystemPushSafely(pendingPush)
         return TaskActionResult.SUCCESS
+    }
+
+    // ─────────────────────────── Các lượt minh chứng linh hoạt ───────────────────────────
+
+    private data class FlexibleReview(
+        val result: TaskActionResult,
+        val task: Task? = null,
+        val push: PendingPush? = null
+    )
+
+    /** Tương thích bản chụp pending cũ; migration thật đã chuyển dữ liệu này khi mở DB. */
+    private suspend fun ensureLegacyFlexibleSubmissionInTx(task: Task) {
+        if (task.status != TaskStatus.PENDING_APPROVAL || task.submissionRevision <= 0) return
+        val dao = database.taskSubmissionDao()
+        if (dao.get(task.id, task.submissionRevision) != null) return
+        dao.insert(TaskSubmission(task.id, task.submissionRevision, task.familyId,
+            task.assignedToUserId, task.assignedToUserName, task.reminderGeneration,
+            task.proofSubmittedEpochDay, task.proofImageUrl, task.proofNote, task.points, 0L))
+    }
+
+    /** Task chỉ là tổng tiến độ + lượt chờ đầu tiên; queue luôn là nguồn dữ liệu của từng lần duyệt. */
+    private suspend fun refreshFlexibleTaskInTx(
+        task: Task, reviewed: TaskSubmission? = null, rejected: Boolean = false
+    ): Task {
+        val pending = database.taskSubmissionDao().pending(task.id, task.reminderGeneration, task.assignedToUserId)
+        val complete = task.completedCount >= task.targetCount
+        val displayed = pending.firstOrNull() ?: reviewed?.takeIf { rejected || complete }
+        val updated = task.copy(
+            status = when {
+                complete -> TaskStatus.COMPLETED
+                pending.isNotEmpty() -> TaskStatus.PENDING_APPROVAL
+                rejected -> TaskStatus.REJECTED
+                else -> TaskStatus.TODO
+            },
+            pendingSubmissionCount = pending.size,
+            submissionRevision = displayed?.revision ?: reviewed?.revision ?: task.submissionRevision,
+            proofImageUrl = displayed?.proofImageUrl.orEmpty(),
+            proofNote = displayed?.proofNote.orEmpty(),
+            proofSubmittedEpochDay = displayed?.workEpochDay ?: task.proofSubmittedEpochDay,
+            openToAll = false
+        )
+        taskDao.updateTask(updated)
+        return updated
+    }
+
+    private suspend fun reviewFlexibleInTx(
+        task: Task, screen: Task, actor: User?, approve: Boolean, res: Context
+    ): FlexibleReview {
+        if (!TaskPermissions.canReview(actor, task)) return FlexibleReview(TaskActionResult.NOT_ALLOWED)
+        if (task.status != TaskStatus.PENDING_APPROVAL || task.assignedToUserId.isBlank() ||
+            task.completedCount >= task.targetCount || screen.submissionRevision <= 0) {
+            return FlexibleReview(TaskActionResult.INVALID_STATE)
+        }
+        ensureLegacyFlexibleSubmissionInTx(task)
+        val dao = database.taskSubmissionDao()
+        val submission = dao.get(task.id, screen.submissionRevision)
+            ?: return FlexibleReview(TaskActionResult.INVALID_STATE)
+        if (submission.status != SubmissionStatus.PENDING || submission.generation != task.reminderGeneration ||
+            submission.userId != task.assignedToUserId || screen.assignedToUserId != submission.userId ||
+            screen.proofImageUrl != submission.proofImageUrl ||
+            screen.proofSubmittedEpochDay != submission.workEpochDay) {
+            return FlexibleReview(TaskActionResult.INVALID_STATE)
+        }
+        if (approve && submission.workEpochDay >= 0 && database.taskApprovalDao()
+                .hasApprovedWorkOnDay(task.id, submission.userId, submission.workEpochDay)) {
+            return FlexibleReview(TaskActionResult.DAILY_LIMIT_REACHED)
+        }
+        val status = if (approve) SubmissionStatus.APPROVED else SubmissionStatus.REJECTED
+        if (dao.review(task.id, submission.revision, status.name, clock.millis(), actor!!.id) != 1) {
+            return FlexibleReview(TaskActionResult.INVALID_STATE)
+        }
+        val next = task.copy(completedCount = task.completedCount + if (approve) 1 else 0)
+        if (approve) {
+            recordApprovalInTx(submission.asReviewTask(task))
+            if (submission.points > 0) userDao.addPoints(submission.userId, submission.points)
+        }
+        val updated = refreshFlexibleTaskInTx(next, submission, rejected = !approve)
+        val title: String
+        val message: String
+        if (!approve) {
+            title = res.getString(R.string.tk_noti_rejected_title)
+            message = res.getString(R.string.tk_noti_rejected_message, task.title)
+        } else if (updated.status == TaskStatus.COMPLETED) {
+            title = res.getString(R.string.tk_noti_approved_title)
+            message = res.getString(R.string.tk_noti_flex_completed_message,
+                updated.completedCount, task.targetCount, task.title, submission.points)
+        } else {
+            title = res.getString(R.string.tk_noti_flex_progress_title)
+            message = res.getString(R.string.tk_noti_flex_progress_message,
+                updated.completedCount, task.targetCount, task.title, submission.points, updated.remainingCount)
+        }
+        return FlexibleReview(TaskActionResult.SUCCESS, updated,
+            insertNotificationsInTx(listOf(submission.userId), title, message))
     }
 
     // ─────────────────────────── Tiện ích ───────────────────────────
@@ -742,8 +852,9 @@ class TaskRepository @Inject constructor(
             userId = task.assignedToUserId,
             points = task.points,
             taskCreatedAt = task.createdAt,
-            approvedAt = System.currentTimeMillis(),
-            workerName = userDao.getUserByIdSync(task.assignedToUserId)?.name.orEmpty()
+            approvedAt = clock.millis(),
+            workerName = userDao.getUserByIdSync(task.assignedToUserId)?.name.orEmpty(),
+            workEpochDay = if (task.isFlexibleWeekly) task.proofSubmittedEpochDay else -1L
         ))
     }
 

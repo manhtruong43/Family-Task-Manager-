@@ -7,8 +7,10 @@ import androidx.room.Query
 import com.family.taskmanager.data.model.DeadlineReminderReceipt
 
 internal const val REMINDER_CANDIDATE_CONDITION =
-    "t.deadlineTimestamp > :now AND t.status IN ('TODO', 'IN_PROGRESS', 'REJECTED') " +
-        "AND (t.taskMode != 'FLEXIBLE_WEEKLY' OR t.targetCount <= 1 OR t.completedCount < t.targetCount)"
+    "t.deadlineTimestamp > :now AND (t.status IN ('TODO', 'IN_PROGRESS', 'REJECTED') " +
+        "OR (t.status = 'PENDING_APPROVAL' AND t.taskMode = 'FLEXIBLE_WEEKLY' AND t.targetCount > 1)) " +
+        "AND (t.taskMode != 'FLEXIBLE_WEEKLY' OR t.targetCount <= 1 OR " +
+        "t.completedCount + MAX(t.pendingSubmissionCount, CASE WHEN t.status = 'PENDING_APPROVAL' THEN 1 ELSE 0 END) < t.targetCount)"
 
 @Dao
 interface DeadlineReminderDao {

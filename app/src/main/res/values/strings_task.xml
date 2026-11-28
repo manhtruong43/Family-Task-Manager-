@@ -190,4 +190,9 @@
     <string name="tk_detail_reminder_lead">🔔 Nhắc trước: %1$s</string>
     <string name="tk_btn_approve_round">Duyệt lượt %1$d/%2$d</string>
     <string name="tk_recurring_assign_hint">Lịch trình lặp lại hỗ trợ giao 1 người hoặc giao cho cả nhà (ai làm cũng được / mỗi người một việc).</string>
+    <string name="tk_submission_date">Ngày làm: %1$s · %2$s</string>
+    <string name="tk_submission_unknown_date">Chưa xác định (dữ liệu cũ)</string>
+    <string name="tk_submission_cancelled">Đã hủy lượt nộp</string>
+    <string name="tk_flex_pending_counts">Đang chờ duyệt: %1$d lượt · Còn cần nộp: %2$d lượt</string>
+    <string name="tk_flex_daily_submitted">Bạn đã nộp lượt hôm nay. Có thể nộp lượt tiếp theo vào ngày mai mà không cần chờ duyệt.</string>
 </resources>

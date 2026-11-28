@@ -75,15 +75,18 @@ interface FamilyDao {
      */
     @Query(
         "UPDATE tasks SET assignedToUserId = '', assignedToUserName = '', status = 'TODO', " +
-            "proofImageUrl = '', proofNote = '', openToAll = 1, completedCount = 0, reminderGeneration = reminderGeneration + 1 " +
+            "proofImageUrl = '', proofNote = '', openToAll = 1, completedCount = 0, pendingSubmissionCount = 0, reminderGeneration = reminderGeneration + 1 " +
             "WHERE familyId = :familyId AND assignedToUserId = :userId " +
             "AND status IN ('TODO', 'IN_PROGRESS', 'REJECTED', 'PENDING_APPROVAL')"
     )
     suspend fun releaseUnfinishedTasks(familyId: String, userId: String): Int
 
-    /** Lịch trình cố định đang giao cho người rời nhóm -> giao cho cả nhà. */
+    /** Lịch cố định trả về nhóm; lịch linh hoạt giữ người nhận cũ và tạm dừng để chọn lại rõ ràng. */
     @Query(
-        "UPDATE recurring_schedules SET assignedToUserId = '', assignedToUserName = '' " +
+        "UPDATE recurring_schedules SET " +
+            "assignedToUserId = CASE WHEN taskMode = 'FLEXIBLE_WEEKLY' THEN assignedToUserId ELSE '' END, " +
+            "assignedToUserName = CASE WHEN taskMode = 'FLEXIBLE_WEEKLY' THEN assignedToUserName ELSE '' END, " +
+            "isActive = CASE WHEN taskMode = 'FLEXIBLE_WEEKLY' THEN 0 ELSE isActive END " +
             "WHERE familyId = :familyId AND assignedToUserId = :userId"
     )
     suspend fun releaseSchedules(familyId: String, userId: String): Int

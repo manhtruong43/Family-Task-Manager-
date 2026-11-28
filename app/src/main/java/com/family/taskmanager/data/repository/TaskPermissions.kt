@@ -12,7 +12,9 @@ enum class TaskActionResult {
     INVALID_STATE,   // Trạng thái hiện tại không cho phép (vd: duyệt 2 lần, nộp khi đã chờ duyệt)
     NOT_FOUND,       // Nhiệm vụ không còn tồn tại
     NO_PROOF,        // Nộp báo cáo mà không có ảnh minh chứng hợp lệ
-    INVALID_INPUT    // Dữ liệu tạo nhiệm vụ không hợp lệ (tên trống, điểm âm...)
+    INVALID_INPUT,   // Dữ liệu tạo nhiệm vụ không hợp lệ (tên trống, điểm âm...)
+    DAILY_LIMIT_REACHED, // Một mục tiêu cá nhân chỉ được tính một lượt trong một ngày
+    INSUFFICIENT_WORK_DAYS // Số ngày còn có thể làm không đủ cho các lượt còn lại
 }
 
 /**

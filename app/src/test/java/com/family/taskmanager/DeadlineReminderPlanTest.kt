@@ -191,6 +191,75 @@ class DeadlineReminderPlanTest {
     }
 
     @Test
+    fun highTargetsAreRemindedBeforeTheirLatestFeasibleStart_includingDstWeeks() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        listOf(java.time.LocalDate.of(2026, 3, 2), java.time.LocalDate.of(2026, 10, 26)).forEach { monday ->
+            val now = monday.atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
+            for (count in 5..7) {
+                val deadline = monday.plusDays(6).atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
+                val task = baseTask(deadline, now, TaskMode.FLEXIBLE_WEEKLY, count)
+                val candidates = DeadlineReminderPlanner.buildFlexibleCandidates(task, 30, zone)
+                val pace = candidates.single { it.stage == ReminderStage.FLEX_EARLY_PACE }
+                val lastStart = com.family.taskmanager.data.model.FlexibleWorkDates.latestStartDate(deadline, count, zone)!!
+                assertEquals(lastStart.minusDays(1), java.time.Instant.ofEpochMilli(pace.dueAtMillis).atZone(zone).toLocalDate())
+                val plan = DeadlineReminderPlanner.nextReminderFor(task, now, { false }, zone = zone)!!
+                assertEquals(ReminderStage.FLEX_EARLY_PACE, plan.stage)
+                assertEquals(count, com.family.taskmanager.data.model.FlexibleWorkDates.countAvailable(
+                    plan.triggerAtMillis, deadline, zone, limit = count))
+                if (count == 7) {
+                    assertEquals(now + 5_000, plan.triggerAtMillis)
+                    val replay = DeadlineReminderPlanner.nextReminderFor(task, now + 1_000, { false }, zone = zone)!!
+                    assertEquals(plan.stageKey, replay.stageKey)
+                    assertEquals(plan.dueAtMillis, replay.dueAtMillis)
+                    val next = DeadlineReminderPlanner.nextReminderFor(task.copy(completedCount = 1), now,
+                        { it == plan.stageKey }, zone = zone)!!
+                    assertFalse(plan.stageKey in next.stageKeysToMark)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun midnightPaceAndFinalDayUseTheLastUsableDate() {
+        val zone = java.time.ZoneOffset.UTC
+        val monday = java.time.LocalDate.of(2026, 11, 23)
+        val now = monday.atTime(8, 0).toInstant(zone).toEpochMilli()
+        val deadline = monday.plusDays(6).atStartOfDay(zone).toInstant().toEpochMilli()
+        for (count in 5..7) {
+            val task = baseTask(deadline, now, TaskMode.FLEXIBLE_WEEKLY, count)
+            val candidates = DeadlineReminderPlanner.buildFlexibleCandidates(task, 30, zone)
+            val pace = candidates.single { it.stage == ReminderStage.FLEX_EARLY_PACE }
+            val latest = com.family.taskmanager.data.model.FlexibleWorkDates.latestStartDate(deadline, count, zone)!!
+            assertEquals(latest.minusDays(1), java.time.Instant.ofEpochMilli(pace.dueAtMillis).atZone(zone).toLocalDate())
+            val finalDay = candidates.single { it.stage == ReminderStage.FLEX_FINAL_DAY }
+            assertEquals(monday.plusDays(5), java.time.Instant.ofEpochMilli(finalDay.dueAtMillis).atZone(zone).toLocalDate())
+            if (count <= 6) {
+                val plan = DeadlineReminderPlanner.nextReminderFor(task, now, { false }, zone = zone)!!
+                assertTrue(com.family.taskmanager.data.model.FlexibleWorkDates.countAvailable(
+                    plan.triggerAtMillis, deadline, zone) >= count)
+            }
+        }
+    }
+
+    @Test
+    fun defaultFlexibleDeadlineLeavesEnoughDistinctWorkDays() {
+        val saturday = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 28, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val twoRounds = Calendar.getInstance().apply {
+            timeInMillis = defaultFlexibleWeeklyDeadlineMillis(saturday, minimumWorkDays = 2)
+        }
+        assertEquals(29, twoRounds.get(Calendar.DAY_OF_MONTH))
+        val threeRounds = Calendar.getInstance().apply {
+            timeInMillis = defaultFlexibleWeeklyDeadlineMillis(saturday, minimumWorkDays = 3)
+        }
+        assertEquals(Calendar.DECEMBER, threeRounds.get(Calendar.MONTH))
+        assertEquals(6, threeRounds.get(Calendar.DAY_OF_MONTH))
+        assertEquals(DEFAULT_DEADLINE_HOUR, threeRounds.get(Calendar.HOUR_OF_DAY))
+    }
+
+    @Test
     fun flexibleWeeklyDeadlineDefault_andOverdueRules_workCorrectly() {
         val wednesday = Calendar.getInstance().apply {
             set(2026, Calendar.NOVEMBER, 25, 14, 0, 0)

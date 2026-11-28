@@ -67,13 +67,25 @@ data class Task(
     val reminderLeadMinutes: Int = DEFAULT_REMINDER_LEAD_MINUTES,
     /** Tăng khi đổi người nhận hoặc trả mục tiêu về nhóm; không đổi khi duyệt thêm một lượt. */
     @ColumnInfo(defaultValue = "0")
-    val reminderGeneration: Long = 0L
+    val reminderGeneration: Long = 0L,
+    /** Ngày thực hiện được chốt khi nộp; duyệt muộn không đổi sang ngày duyệt. */
+    @ColumnInfo(defaultValue = "-1")
+    val proofSubmittedEpochDay: Long = -1L,
+    /** Tổng lượt đang chờ duyệt của người nhận hiện tại (DB 13). */
+    @ColumnInfo(defaultValue = "0")
+    val pendingSubmissionCount: Int = 0
 ) {
     val isFlexibleWeekly: Boolean
         get() = taskMode == TaskMode.FLEXIBLE_WEEKLY && targetCount > 1
 
     val remainingCount: Int
         get() = (targetCount - completedCount).coerceAtLeast(0)
+
+    /** Lượt còn cần nộp; minh chứng đang chờ duyệt đã chiếm một vị trí trong mục tiêu. */
+    val unsubmittedCount: Int
+        get() = (remainingCount - pendingSubmissionCount.coerceAtLeast(
+            if (status == TaskStatus.PENDING_APPROVAL) 1 else 0
+        )).coerceAtLeast(0)
 
     fun getProofImageList(): List<String> {
         if (proofImageUrl.isBlank()) return emptyList()
@@ -88,7 +100,7 @@ data class Task(
         if (deadlineTimestamp !in 1 until nowMillis) return false
         if (status == TaskStatus.COMPLETED) return false
         if (status == TaskStatus.PENDING_APPROVAL) {
-            return isFlexibleWeekly && (completedCount + 1 < targetCount)
+            return isFlexibleWeekly && unsubmittedCount > 0
         }
         return true
     }

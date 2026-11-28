@@ -145,6 +145,47 @@ object AppMigrations {
         }
     }
 
+    /** 11 -> 12: không đoán ngày làm của lượt cũ; lịch cũ tiếp tục sinh việc cố định. */
+    val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN proofSubmittedEpochDay INTEGER NOT NULL DEFAULT -1")
+            db.execSQL("ALTER TABLE task_approvals ADD COLUMN workEpochDay INTEGER NOT NULL DEFAULT -1")
+            db.execSQL("ALTER TABLE recurring_schedules ADD COLUMN taskMode TEXT NOT NULL DEFAULT 'FIXED'")
+            db.execSQL("ALTER TABLE recurring_schedules ADD COLUMN targetCount INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE recurring_schedules ADD COLUMN selectedAssigneeIds TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
+    /** 12 -> 13: không mất minh chứng đang chờ duyệt; không đoán ngày nộp cũ. */
+    val MIGRATION_12_13 = object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN pendingSubmissionCount INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS task_submissions (" +
+                    "taskId TEXT NOT NULL, revision INTEGER NOT NULL, familyId TEXT NOT NULL, " +
+                    "userId TEXT NOT NULL, workerName TEXT NOT NULL, generation INTEGER NOT NULL, " +
+                    "workEpochDay INTEGER NOT NULL, proofImageUrl TEXT NOT NULL, proofNote TEXT NOT NULL, " +
+                    "points INTEGER NOT NULL, submittedAt INTEGER NOT NULL, status TEXT NOT NULL, " +
+                    "reviewedAt INTEGER NOT NULL, reviewedBy TEXT NOT NULL, PRIMARY KEY(taskId, revision), " +
+                    "FOREIGN KEY(taskId) REFERENCES tasks(id) ON UPDATE NO ACTION ON DELETE CASCADE)"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_task_submissions_familyId ON task_submissions(familyId)")
+            db.execSQL("UPDATE tasks SET submissionRevision = 1 WHERE taskMode = 'FLEXIBLE_WEEKLY' " +
+                "AND status = 'PENDING_APPROVAL' AND submissionRevision <= 0")
+            db.execSQL(
+                "INSERT INTO task_submissions (taskId, revision, familyId, userId, workerName, generation, " +
+                    "workEpochDay, proofImageUrl, proofNote, points, submittedAt, status, reviewedAt, reviewedBy) " +
+                    "SELECT id, submissionRevision, familyId, assignedToUserId, assignedToUserName, reminderGeneration, " +
+                    "proofSubmittedEpochDay, proofImageUrl, proofNote, points, 0, " +
+                    "CASE WHEN status = 'PENDING_APPROVAL' THEN 'PENDING' ELSE 'REJECTED' END, 0, '' " +
+                    "FROM tasks WHERE taskMode = 'FLEXIBLE_WEEKLY' AND targetCount > 1 " +
+                    "AND status IN ('PENDING_APPROVAL', 'REJECTED') AND submissionRevision > 0"
+            )
+            db.execSQL("UPDATE tasks SET pendingSubmissionCount = 1 WHERE taskMode = 'FLEXIBLE_WEEKLY' " +
+                "AND targetCount > 1 AND status = 'PENDING_APPROVAL'")
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_4_5,
         MIGRATION_5_6,
@@ -152,6 +193,8 @@ object AppMigrations {
         MIGRATION_7_8,
         MIGRATION_8_9,
         MIGRATION_9_10,
-        MIGRATION_10_11
+        MIGRATION_10_11,
+        MIGRATION_11_12,
+        MIGRATION_12_13
     )
 }

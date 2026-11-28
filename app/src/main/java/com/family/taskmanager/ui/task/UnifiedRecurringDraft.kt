@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.family.taskmanager.data.model.RecurringAssignmentMode
 import com.family.taskmanager.data.model.RepeatType
 import com.family.taskmanager.data.model.TaskPriority
+import com.family.taskmanager.data.model.TaskMode
 
 /**
  * Bản nháp của yêu cầu đã gửi nằm ở HomeViewModel (scope Activity), ngoài navigation entry.
@@ -21,7 +22,9 @@ internal data class UnifiedRecurringDraft(
     val assignmentMode: RecurringAssignmentMode,
     val repeatType: RepeatType,
     val daysMask: Int,
-    val dueMinute: Int
+    val dueMinute: Int,
+    val taskMode: TaskMode = TaskMode.FIXED,
+    val targetCount: Int = 1
 ) {
     fun toBundle() = Bundle().apply {
         putString("request", requestId)
@@ -35,6 +38,8 @@ internal data class UnifiedRecurringDraft(
         putString("repeat", repeatType.name)
         putInt("days", daysMask)
         putInt("minute", dueMinute)
+        putString("taskMode", taskMode.name)
+        putInt("target", targetCount)
     }
 
     companion object {
@@ -49,7 +54,9 @@ internal data class UnifiedRecurringDraft(
             assignmentMode = RecurringAssignmentMode.valueOf(requireNotNull(value.getString("mode"))),
             repeatType = RepeatType.valueOf(requireNotNull(value.getString("repeat"))),
             daysMask = value.getInt("days"),
-            dueMinute = value.getInt("minute")
+            dueMinute = value.getInt("minute"),
+            taskMode = TaskMode.valueOf(value.getString("taskMode") ?: TaskMode.FIXED.name),
+            targetCount = value.getInt("target", 1)
         )
     }
 }
