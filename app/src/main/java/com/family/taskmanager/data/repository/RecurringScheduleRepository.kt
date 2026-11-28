@@ -33,7 +33,7 @@ enum class RecurringResult {
     SAVED, ALREADY_CREATED, DELETED, PAUSED, RESUMED, PERSISTENCE_ERROR,
     NOT_ALLOWED, INVALID_TITLE, INVALID_POINTS, NO_DAYS, NOT_FOUND,
     /** Người nhận không hợp lệ, hoặc người được giao tự quản lý lịch trình của mình. */
-    INVALID_ASSIGNEE
+    INVALID_ASSIGNEE, INVALID_CONFIGURATION
 }
 
 enum class CreationRequestStatus { NEW, COMMITTED, NOT_FOUND, NOT_ALLOWED }
@@ -54,7 +54,10 @@ data class RecurringScheduleInput(
     val daysOfWeekMask: Int,
     val dueMinuteOfDay: Int,
     val assignmentMode: RecurringAssignmentMode = RecurringAssignmentMode.SHARED,
-    val reminderLeadMinutes: Int = Task.DEFAULT_REMINDER_LEAD_MINUTES
+    val reminderLeadMinutes: Int = Task.DEFAULT_REMINDER_LEAD_MINUTES,
+    val taskMode: com.family.taskmanager.data.model.TaskMode = com.family.taskmanager.data.model.TaskMode.FIXED,
+    val targetCount: Int = 1,
+    val selectedAssigneeIds: List<String> = emptyList()
 )
 
 /**
@@ -79,7 +82,10 @@ class RecurringScheduleRepository @Inject constructor(
      * Đồng hồ dùng để xác định "hôm nay" và "bây giờ". Mặc định là giờ của máy;
      * test gán một đồng hồ cố định để kết quả không phụ thuộc lúc chạy (vd: gần nửa đêm).
      */
-    internal var clock: Clock = Clock.systemDefaultZone()
+    private var clockOverride: Clock? = null
+    internal var clock: Clock
+        get() = clockOverride ?: Clock.systemDefaultZone()
+        set(value) { clockOverride = value }
 
     /** Điểm phát push sau commit, tách riêng để kiểm tra lỗi dịch vụ hệ thống. */
     internal var systemPushSender: (title: String, message: String) -> Unit = { title, message ->
@@ -142,7 +148,14 @@ class RecurringScheduleRepository @Inject constructor(
             if (title.isBlank()) return@withTransaction RecurringResult.INVALID_TITLE
             if (input.points !in 1..RecurringSchedule.MAX_POINTS) return@withTransaction RecurringResult.INVALID_POINTS
             val mask = input.daysOfWeekMask and RecurringSchedule.ALL_DAYS_MASK
-            if (input.repeatType == RepeatType.WEEKLY && mask == 0) return@withTransaction RecurringResult.NO_DAYS
+            val flexible = input.taskMode == com.family.taskmanager.data.model.TaskMode.FLEXIBLE_WEEKLY
+            if (!flexible && input.repeatType == RepeatType.WEEKLY && mask == 0) return@withTransaction RecurringResult.NO_DAYS
+            if ((flexible && input.targetCount !in Task.MIN_FLEXIBLE_TARGET_COUNT..Task.MAX_FLEXIBLE_TARGET_COUNT) ||
+                (!flexible && input.targetCount != 1) ||
+                (flexible && input.assigneeId.isEmpty() && input.assignmentMode != RecurringAssignmentMode.EACH_MEMBER) ||
+                (flexible && input.dueMinuteOfDay.coerceIn(0, 1439) == 0 && input.targetCount == 7)) {
+                return@withTransaction RecurringResult.INVALID_CONFIGURATION
+            }
 
             val stored = editingId?.let { dao.getById(it) }
             if (editingId != null && (stored == null || stored.familyId != freshActor.familyId)) {
@@ -151,7 +164,7 @@ class RecurringScheduleRepository @Inject constructor(
             val members = database.userDao().getUsersByFamilySync(freshActor.familyId)
             val existing = stored?.withCurrentManager(members)
             // Kiểm tra lịch cũ trước: người nhận không được đổi chế độ để thoát hạn chế.
-            if (existing != null && !existing.canBeManagedBy(freshActor, members)) {
+            if (existing != null && !existing.canEditBy(freshActor, members)) {
                 return@withTransaction RecurringResult.INVALID_ASSIGNEE
             }
 
@@ -165,6 +178,10 @@ class RecurringScheduleRepository @Inject constructor(
                 }
                 freshAssignee
             }
+            val selectedIds = input.selectedAssigneeIds.distinct().sorted()
+            if (selectedIds.isNotEmpty() && (assignee != null || selectedIds.any { id ->
+                    id == freshActor.id || members.none { it.id == id && it.familyId == freshActor.familyId }
+                })) return@withTransaction RecurringResult.INVALID_ASSIGNEE
             val draft = RecurringSchedule(
                 id = existing?.id ?: UUID.randomUUID().toString(),
                 familyId = freshActor.familyId,
@@ -174,17 +191,21 @@ class RecurringScheduleRepository @Inject constructor(
                 assignedToUserName = assignee?.name.orEmpty(),
                 priority = input.priority,
                 points = input.points,
-                repeatType = input.repeatType,
-                daysOfWeekMask = if (input.repeatType == RepeatType.WEEKLY) mask else 0,
+                repeatType = if (flexible) RepeatType.WEEKLY else input.repeatType,
+                daysOfWeekMask = if (flexible) 1 else if (input.repeatType == RepeatType.WEEKLY) mask else 0,
                 dueMinuteOfDay = input.dueMinuteOfDay.coerceIn(0, 24 * 60 - 1),
                 isActive = existing?.isActive ?: true,
-                createdByUserId = existing?.createdByUserId ?: freshActor.id,
+                createdByUserId = if (existing?.canRecoverManagerBy(freshActor, members) == true) freshActor.id
+                    else existing?.createdByUserId ?: freshActor.id,
                 createdAt = existing?.createdAt ?: nowMillis(),
                 lastGeneratedEpochDay = existing?.lastGeneratedEpochDay ?: -1L,
                 assignmentMode = if (assignee == null) input.assignmentMode else RecurringAssignmentMode.SHARED,
                 reminderLeadMinutes = input.reminderLeadMinutes
                     .takeIf { it in Task.ALLOWED_REMINDER_LEAD_MINUTES }
-                    ?: Task.DEFAULT_REMINDER_LEAD_MINUTES
+                    ?: Task.DEFAULT_REMINDER_LEAD_MINUTES,
+                taskMode = input.taskMode,
+                targetCount = input.targetCount,
+                selectedAssigneeIds = if (assignee == null && input.assignmentMode == RecurringAssignmentMode.EACH_MEMBER) selectedIds else emptyList()
             )
             val proposed = draft.withCurrentManager(members)
             // Đồng thời kiểm tra kết quả sau sửa: không biến người đang sửa thành người nhận bị hạn chế.
@@ -215,6 +236,10 @@ class RecurringScheduleRepository @Inject constructor(
             val schedule = stored.withCurrentManager(members)
             if (!schedule.canBeManagedBy(freshActor, members)) return@withTransaction RecurringResult.INVALID_ASSIGNEE
 
+            if (active && schedule.hasMissingDedicatedRecipient(members)) return@withTransaction RecurringResult.INVALID_ASSIGNEE
+            if (active && schedule.isFlexibleWeekly && schedule.targetCount > schedule.maximumWeeklyRounds()) {
+                return@withTransaction RecurringResult.INVALID_CONFIGURATION
+            }
             val updated = schedule.copy(isActive = active)
             dao.upsert(if (active) skipTodayIfAlreadyPastDue(updated) else updated)
             if (active) RecurringResult.RESUMED else RecurringResult.PAUSED
@@ -265,17 +290,23 @@ class RecurringScheduleRepository @Inject constructor(
     private fun skipTodayIfAlreadyPastDue(schedule: RecurringSchedule): RecurringSchedule {
         // Sửa lịch đang tạm dừng không đánh dấu thêm kỳ; khi bật lại mới xử lý hạn của hôm nay.
         if (!schedule.isActive) return schedule
-        val zone = zone()
-        val today = today()
-        val todayEpoch = today.toEpochDay()
-        val alreadyPast = schedule.occursOn(today) &&
-                schedule.dueAtMillis(today, zone) <= nowMillis()
+        val currentClock = clock
+        val zone = currentClock.zone
+        val now = currentClock.millis()
+        val today = RecurringSchedule.dateOf(now, zone)
+        val occurrence = schedule.occurrenceDateFor(today)
+        val todayEpoch = occurrence.toEpochDay()
+        val alreadyPast = ((schedule.isFlexibleWeekly || schedule.occursOn(today)) &&
+                schedule.dueAtMillis(occurrence, zone) <= now) || !hasEnoughDays(schedule, now, zone)
         return if (alreadyPast && schedule.lastGeneratedEpochDay < todayEpoch) {
             schedule.copy(lastGeneratedEpochDay = todayEpoch)
         } else {
             schedule
         }
     }
+
+    private fun hasEnoughDays(schedule: RecurringSchedule, now: Long, zone: ZoneId): Boolean =
+        !schedule.isFlexibleWeekly || schedule.usableWorkDays(now, zone) >= schedule.targetCount
 
     // ─────────────────────────── Sinh nhiệm vụ tự động ───────────────────────────
 
@@ -285,10 +316,10 @@ class RecurringScheduleRepository @Inject constructor(
      * Thông báo hệ thống chỉ phát sau khi commit; gọi lại không tạo trùng nhiệm vụ/hộp thư.
      */
     suspend fun generateDueTasks(): Int = generateMutex.withLock {
-        val zone = zone()
-        val today = today()
-        val todayEpoch = today.toEpochDay()
-        val now = nowMillis()
+        val generationClock = clock
+        val zone = generationClock.zone
+        val now = generationClock.millis()
+        val today = RecurringSchedule.dateOf(now, zone)
         val createdTasks = mutableListOf<GenerationResult>()
 
         dao.getActiveSchedules().forEach { candidate ->
@@ -299,8 +330,19 @@ class RecurringScheduleRepository @Inject constructor(
                 // Sửa lịch mồ côi trước cả kiểm tra kỳ đã sinh, giữ nguyên marker và các Task cũ.
                 if (schedule != stored) dao.upsert(schedule)
                 if (!schedule.isActive) return@withTransaction emptyList()
-                if (schedule.lastGeneratedEpochDay >= todayEpoch) return@withTransaction emptyList()
-                if (!schedule.occursOn(today)) return@withTransaction emptyList()
+                if (schedule.hasMissingDedicatedRecipient(members) ||
+                    (schedule.isFlexibleWeekly && schedule.targetCount > schedule.maximumWeeklyRounds())) {
+                    dao.upsert(schedule.copy(isActive = false))
+                    return@withTransaction emptyList()
+                }
+                val occurrence = schedule.occurrenceDateFor(today)
+                val occurrenceEpoch = occurrence.toEpochDay()
+                if (schedule.lastGeneratedEpochDay >= occurrenceEpoch) return@withTransaction emptyList()
+                if (!schedule.isFlexibleWeekly && !schedule.occursOn(today)) return@withTransaction emptyList()
+                if (schedule.isFlexibleWeekly && (schedule.dueAtMillis(occurrence, zone) <= now || !hasEnoughDays(schedule, now, zone))) {
+                    dao.markGenerated(schedule.id, occurrenceEpoch)
+                    return@withTransaction emptyList()
+                }
 
                 if (dao.countFamily(schedule.familyId) == 0) {
                     dao.upsert(schedule.copy(isActive = false))
@@ -309,13 +351,13 @@ class RecurringScheduleRepository @Inject constructor(
 
                 // Chốt danh sách người nhận mới nhất trong cùng transaction với cả bộ nhiệm vụ.
                 // Cả nhà: mỗi kỳ lấy lại thành viên; không giao cho người tạo hoặc người không có người duyệt.
-                val generated = schedule.tasksForOccurrence(today, members, now, zone).mapNotNull { task ->
+                val generated = schedule.tasksForOccurrence(occurrence, members, now, zone).mapNotNull { task ->
                     if (dao.insertTaskIfAbsent(task) == -1L) null
                     else GenerationResult(persistAssigneeNotifications(schedule, task))
                 }
                 // Kể cả không có người hợp lệ hoặc các ID đã tồn tại, kỳ này vẫn đã được xử lý.
                 // Đổi chế độ/sửa lịch sau đó chỉ ảnh hưởng kỳ chưa sinh, không thêm lại bộ việc hôm nay.
-                dao.markGenerated(schedule.id, todayEpoch)
+                dao.markGenerated(schedule.id, occurrenceEpoch)
                 generated
             }
             createdTasks += created
@@ -350,8 +392,12 @@ class RecurringScheduleRepository @Inject constructor(
         val res = ServiceLocale.localizedContext(context)
         val assignee = task.assignedToUserName.ifBlank { res.getString(R.string.rec_everyone) }
         val notification = TaskNotification(
-            title = res.getString(R.string.rec_noti_title),
-            message = res.getString(
+            title = res.getString(if (task.isFlexibleWeekly) R.string.rec_noti_flexible_title else R.string.rec_noti_title),
+            message = if (task.isFlexibleWeekly) res.getString(
+                R.string.rec_noti_flexible_message, task.title, task.targetCount,
+                java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM", ServiceLocale.currentLocale(context))
+                    .withZone(zone()).format(java.time.Instant.ofEpochMilli(task.deadlineTimestamp)), assignee, task.points
+            ) else res.getString(
                 R.string.rec_noti_message,
                 task.title,
                 RecurringSchedule.formatMinuteOfDay(schedule.dueMinuteOfDay),

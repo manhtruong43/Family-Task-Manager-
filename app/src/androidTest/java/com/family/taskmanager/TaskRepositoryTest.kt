@@ -752,7 +752,7 @@ class TaskRepositoryTest {
 
     @Test
     fun flexibleWeeklyTask_multiRoundApproval_awardsPointsEachRound_andCompletesOnFinalRound() = runBlocking<Unit> {
-        val futureEndOfWeek = System.currentTimeMillis() + 3 * 24 * 3_600_000L
+        val futureEndOfWeek = System.currentTimeMillis() + 7 * 24 * 3_600_000L
 
         // 1. Giao đích danh việc linh hoạt 3 lần/tuần, nhắc trước 1 giờ (60p)
         val flexForBin = Task(
@@ -799,6 +799,8 @@ class TaskRepositoryTest {
             )
         )
 
+        assertEquals(TaskActionResult.DAILY_LIMIT_REACHED, repository.submitTaskProof(flexForBin.id, proof, "thêm trong ngày", bin))
+        repository.clock = java.time.Clock.offset(repository.clock, java.time.Duration.ofDays(1))
         // Lượt 2/3
         assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(flexForBin.id, proof, "lượt 2", bin))
         assertEquals(TaskActionResult.SUCCESS, repository.approveTask(fresh(flexForBin.id), parent))
@@ -806,6 +808,7 @@ class TaskRepositoryTest {
         assertEquals(TaskStatus.TODO, fresh(flexForBin.id).status)
         assertEquals(20, points(bin.id))
 
+        repository.clock = java.time.Clock.offset(repository.clock, java.time.Duration.ofDays(1))
         // Lượt 3/3 (lượt cuối): chuyển COMPLETED, tổng 30 điểm, không nộp được lượt 4
         assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(flexForBin.id, proof, "lượt 3", bin))
         assertEquals(TaskActionResult.SUCCESS, repository.approveTask(fresh(flexForBin.id), parent))
@@ -834,6 +837,7 @@ class TaskRepositoryTest {
         val naGoal = separateGoals.single { it.assignedToUserId == na.id }
         val binGoal = separateGoals.single { it.assignedToUserId == bin.id }
         repeat(2) {
+            repository.clock = java.time.Clock.offset(repository.clock, java.time.Duration.ofDays(1))
             assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(naGoal.id, proof, "Na rửa", na))
             assertEquals(TaskActionResult.SUCCESS, repository.approveTask(fresh(naGoal.id), parent))
             assertEquals(0, fresh(binGoal.id).completedCount)
@@ -841,6 +845,7 @@ class TaskRepositoryTest {
         assertEquals(TaskStatus.COMPLETED, fresh(naGoal.id).status)
         assertEquals(30, points(na.id))
         repeat(2) {
+            repository.clock = java.time.Clock.offset(repository.clock, java.time.Duration.ofDays(1))
             assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(binGoal.id, proof, "Bin rửa", bin))
             assertEquals(TaskActionResult.SUCCESS, repository.approveTask(fresh(binGoal.id), parent))
         }

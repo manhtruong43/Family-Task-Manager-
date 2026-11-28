@@ -23,9 +23,12 @@ fun defaultTaskDeadlineMillis(nowMillis: Long = System.currentTimeMillis()): Lon
 
 /**
  * Hạn chót mặc định cho việc linh hoạt trong tuần: 20:00 Chủ Nhật tuần hiện tại
- * (nếu hiện tại đã qua 20:00 Chủ Nhật thì tự chuyển sang 20:00 Chủ Nhật tuần kế tiếp).
+ * Chuyển sang Chủ Nhật kế tiếp nếu đã hết hạn hoặc không còn đủ ngày cho số lượt cần làm.
  */
-fun defaultFlexibleWeeklyDeadlineMillis(nowMillis: Long = System.currentTimeMillis()): Long {
+fun defaultFlexibleWeeklyDeadlineMillis(
+    nowMillis: Long = System.currentTimeMillis(),
+    minimumWorkDays: Int = 3
+): Long {
     val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
     val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
     val daysUntilSunday = if (dayOfWeek == Calendar.SUNDAY) 0 else (Calendar.SATURDAY - dayOfWeek + 1)
@@ -34,7 +37,7 @@ fun defaultFlexibleWeeklyDeadlineMillis(nowMillis: Long = System.currentTimeMill
     cal.set(Calendar.MINUTE, DEFAULT_DEADLINE_MINUTE)
     cal.set(Calendar.SECOND, 0)
     cal.set(Calendar.MILLISECOND, 0)
-    if (cal.timeInMillis <= nowMillis) {
+    if (cal.timeInMillis <= nowMillis || daysUntilSunday + 1 < minimumWorkDays.coerceIn(1, 7)) {
         cal.add(Calendar.DAY_OF_YEAR, 7)
     }
     return cal.timeInMillis

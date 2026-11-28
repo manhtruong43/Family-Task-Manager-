@@ -27,5 +27,7 @@ data class TaskApproval(
     /** DB 9 chưa lưu điểm từng lượt: số liệu linh hoạt cũ chỉ có thể ước tính. */
     @ColumnInfo(defaultValue = "0") val legacyEstimate: Boolean = false,
     /** Giữ được tên người nhận điểm kể cả khi họ đã rời nhóm. */
-    @ColumnInfo(defaultValue = "''") val workerName: String = ""
+    @ColumnInfo(defaultValue = "''") val workerName: String = "",
+    /** Ngày nộp của lượt được duyệt; -1 là dữ liệu cũ không xác định được ngày. */
+    @ColumnInfo(defaultValue = "-1") val workEpochDay: Long = -1L
 )

@@ -54,6 +54,10 @@ class FlexibleAssignmentTest {
 
     @After fun cleanup() { db.close() }
 
+    private fun nextDay() {
+        repository.clock = java.time.Clock.offset(repository.clock, java.time.Duration.ofDays(1))
+    }
+
     private suspend fun fresh(id: String = template.id) = requireNotNull(db.taskDao().getTaskById(id))
 
     private suspend fun submitAndApprove(worker: User): Task {
@@ -75,8 +79,10 @@ class FlexibleAssignmentTest {
             assigneeId = na.id, priority = TaskPriority.MEDIUM, points = 20,
             deadlineTimestamp = template.deadlineTimestamp
         ))
+        nextDay()
         submitAndApprove(na)
         assertEquals(30, db.taskApprovalDao().getByFamily("f").sumOf { it.points })
+        nextDay()
         assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(template.id, "round-3.jpg", "", na))
         val rejected = fresh()
         assertEquals(TaskActionResult.SUCCESS, repository.rejectTask(rejected, mom))
@@ -129,7 +135,7 @@ class FlexibleAssignmentTest {
         assertEquals(TaskActionResult.SUCCESS, repository.resetTaskToTodo(template.id, bin))
         assertEquals(bin.id, fresh().assignedToUserId)
         assertEquals(1, fresh().completedCount)
-        repeat(2) { submitAndApprove(bin) }
+        repeat(2) { nextDay(); submitAndApprove(bin) }
         assertEquals(TaskStatus.COMPLETED, fresh().status)
         assertEquals(2L, fresh().reminderGeneration) // claim changes owner; later approvals keep that identity
         val history = earningsByTask(db.taskApprovalDao().getByFamily("f")).getValue(template.id)
@@ -217,6 +223,87 @@ class FlexibleAssignmentTest {
         assertEquals(TaskActionResult.SUCCESS, repository.startTask(naTask.id, na))
         assertEquals(TaskActionResult.NOT_ALLOWED, repository.startTask(naTask.id, bin))
         assertEquals(TaskStatus.TODO, db.taskDao().getTaskById(tasks.single { it.assignedToUserId == bin.id }.id)!!.status)
+    }
+
+    @Test fun sameDayCannotEarnSecondRound_evenAfterRepositoryRecreation() = runBlocking<Unit> {
+        repository.createTask(template.copy(assignedToUserId = na.id), mom)
+        submitAndApprove(na)
+        val context = RuntimeEnvironment.getApplication()
+        val rebuilt = TaskRepository(context, db, db.taskDao(), db.userDao(), db.notificationDao(),
+            db.taskReactionDao(), PushNotificationService(context, NotificationPreferences(context)))
+        rebuilt.clock = repository.clock
+        assertEquals(TaskActionResult.DAILY_LIMIT_REACHED, rebuilt.submitTaskProof(template.id, "another.jpg", "", na))
+        assertEquals(1, fresh().completedCount)
+        assertEquals(10, db.userDao().getUserByIdSync(na.id)!!.points)
+        assertEquals(1, db.taskApprovalDao().getByFamily("f").size)
+    }
+
+    @Test fun rejectionAllowsSameDayRetry_butApprovalUsesSubmissionDate() = runBlocking<Unit> {
+        repository.createTask(template.copy(assignedToUserId = na.id), mom)
+        repository.submitTaskProof(template.id, "bad.jpg", "", na)
+        val submittedDay = fresh().proofSubmittedEpochDay
+        assertEquals(TaskActionResult.SUCCESS, repository.rejectTask(fresh(), mom))
+        assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(template.id, "better.jpg", "", na))
+        nextDay() // parents approve yesterday's work today
+        assertEquals(TaskActionResult.SUCCESS, repository.approveTask(fresh(), mom))
+        assertEquals(submittedDay, db.taskApprovalDao().getByFamily("f").single().workEpochDay)
+        assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(template.id, "today.jpg", "", na))
+        assertEquals(submittedDay + 1, fresh().proofSubmittedEpochDay)
+        assertEquals(TaskActionResult.SUCCESS, repository.approveTask(fresh(), mom))
+        assertEquals(TaskActionResult.DAILY_LIMIT_REACHED, repository.submitTaskProof(template.id, "extra.jpg", "", na))
+        nextDay()
+        submitAndApprove(na)
+        assertEquals(3, fresh().completedCount)
+        assertEquals(TaskStatus.COMPLETED, fresh().status)
+    }
+
+    @Test fun approvalAlsoRejectsDuplicateWorkDay_withoutAwardingPoints() = runBlocking<Unit> {
+        repository.createTask(template.copy(assignedToUserId = na.id), mom)
+        submitAndApprove(na)
+        val approved = fresh()
+        // Corrupt/stale old input must also be rejected at the approval transaction boundary.
+        db.taskDao().updateTask(approved.copy(status = TaskStatus.PENDING_APPROVAL,
+            proofImageUrl = "unexpected.jpg", submissionRevision = approved.submissionRevision + 1))
+        assertEquals(TaskActionResult.DAILY_LIMIT_REACHED, repository.approveTask(fresh(), mom))
+        assertEquals(1, fresh().completedCount)
+        assertEquals(10, db.userDao().getUserByIdSync(na.id)!!.points)
+        assertEquals(1, db.taskApprovalDao().getByFamily("f").size)
+    }
+
+    @Test fun deviceZoneChangesAffectOnlyNewWorkDates_withoutReconstructingRepository() = runBlocking<Unit> {
+        val originalZone = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT-12:00"))
+            repository.createTask(template.copy(assignedToUserId = na.id), mom)
+            assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(template.id, "west.jpg", "", na))
+            val capturedDay = fresh().proofSubmittedEpochDay
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT+14:00"))
+            assertEquals(TaskActionResult.SUCCESS, repository.approveTask(fresh(), mom))
+            assertEquals(capturedDay, db.taskApprovalDao().getByFamily("f").single().workEpochDay)
+            assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(template.id, "east.jpg", "", na))
+            assertTrue(fresh().proofSubmittedEpochDay > capturedDay)
+            assertEquals(TaskActionResult.SUCCESS, repository.approveTask(fresh(), mom))
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT-12:00"))
+            assertEquals(TaskActionResult.DAILY_LIMIT_REACHED, repository.submitTaskProof(template.id, "west-again.jpg", "", na))
+            assertEquals(2, fresh().completedCount)
+        } finally {
+            java.util.TimeZone.setDefault(originalZone)
+        }
+    }
+
+    @Test fun explicitTestClockRetainsItsZone_whenDeviceZoneChanges() = runBlocking<Unit> {
+        val originalZone = java.util.TimeZone.getDefault()
+        try {
+            repository.clock = java.time.Clock.fixed(java.time.Instant.now(), java.time.ZoneOffset.UTC)
+            repository.createTask(template.copy(assignedToUserId = na.id), mom)
+            submitAndApprove(na)
+            val workDay = db.taskApprovalDao().getByFamily("f").single().workEpochDay
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT+14:00"))
+            assertEquals(TaskActionResult.DAILY_LIMIT_REACHED, repository.submitTaskProof(template.id, "extra.jpg", "", na))
+            assertEquals(workDay, db.taskApprovalDao().getByFamily("f").single().workEpochDay)
+        } finally {
+            java.util.TimeZone.setDefault(originalZone)
+        }
     }
 
     @Test fun dedicatedFlexibleGoalCannotBeEditedIntoSharedProgress() = runBlocking<Unit> {

@@ -226,11 +226,14 @@ class DeadlineReminderStoreTest {
     }
 
     @Test fun reconciliationFiltersHistory_batchesReceipts_andReadsLegacyPreferencesOnce() = runBlocking<Unit> {
-        val active = (1..24).map { task.copy(id = "active-$it") }
+        val active = (1..24).map { task.copy(id = "active-$it") } +
+            task.copy(id = "active-pending", status = TaskStatus.PENDING_APPROVAL, pendingSubmissionCount = 1)
         val inactive = (1..1200).map { index ->
             when (index % 4) {
                 0 -> task.copy(id = "history-$index", status = TaskStatus.COMPLETED)
-                1 -> task.copy(id = "history-$index", status = TaskStatus.PENDING_APPROVAL)
+                // Only fully submitted goals are inactive while awaiting review.
+                1 -> task.copy(id = "history-$index", status = TaskStatus.PENDING_APPROVAL,
+                    pendingSubmissionCount = task.targetCount)
                 2 -> task.copy(id = "history-$index", deadlineTimestamp = now - 1)
                 else -> task.copy(id = "history-$index", completedCount = task.targetCount)
             }
@@ -290,9 +293,13 @@ class DeadlineReminderStoreTest {
     }
 
     @Test fun directReassignmentStartsNewGeneration_butContentAndProgressDoNot() = runBlocking<Unit> {
+        // Reassign after the first reminders, while three distinct work dates still fit.
+        val now = due - 3 * day
         val tasks = TaskRepository(context, db, db.taskDao(), db.userDao(), db.notificationDao(), db.taskReactionDao(),
-            PushNotificationService(context, prefs))
-        store.consumeDue(task.id, now)
+            PushNotificationService(context, prefs)).also {
+                it.clock = java.time.Clock.fixed(java.time.Instant.ofEpochMilli(now), java.time.ZoneId.systemDefault())
+            }
+        assertNotNull(store.consumeDue(task.id, now))
         assertEquals(TaskActionResult.SUCCESS, tasks.updateTask(task.id, "Read more", "", bin.id, TaskPriority.MEDIUM,
             10, due, mom))
         val changed = db.taskDao().getTaskById(task.id)!!

@@ -13,6 +13,9 @@ import com.family.taskmanager.data.model.FamilyGroup
 import com.family.taskmanager.data.model.Task
 import com.family.taskmanager.data.model.TaskPriority
 import com.family.taskmanager.data.model.TaskReaction
+import com.family.taskmanager.data.model.TaskSubmission
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onStart
 import com.family.taskmanager.data.model.TaskStatus
 import com.family.taskmanager.data.model.User
 import com.family.taskmanager.data.repository.FamilyRepository
@@ -96,6 +99,11 @@ class HomeViewModel @Inject constructor(
     internal val familyTaskApprovals = familyApprovalState(
         _currentUserId, currentUser, viewModelScope, taskRepository::getApprovalsByFamily
     )
+
+    fun submissionsForTask(taskId: String): Flow<List<TaskSubmission>> = currentUser.flatMapLatest { user ->
+        if (user == null || user.familyId.isBlank()) flowOf(emptyList())
+        else taskRepository.getSubmissionsByTask(taskId, user.familyId).onStart { emit(emptyList()) }
+    }
 
     /** Đang gửi báo cáo minh chứng (chép ảnh + lưu DB) -> khóa nút Gửi để không bấm 2 lần. */
     private val _isSubmittingProof = MutableStateFlow(false)

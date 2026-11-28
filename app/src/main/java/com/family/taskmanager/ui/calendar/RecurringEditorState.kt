@@ -26,21 +26,26 @@ internal fun canManageRecurringDraft(
     actorId: String?,
     members: List<User>,
     assigneeId: String,
-    assignmentMode: RecurringAssignmentMode
+    assignmentMode: RecurringAssignmentMode,
+    selectedAssigneeIds: List<String> = initial?.selectedAssigneeIds.orEmpty()
 ): Boolean {
     val actor = members.firstOrNull { it.id == actorId } ?: return false
     if (actor.role != UserRole.ADMIN || actor.familyId.isBlank()) return false
     val existing = initial?.withCurrentManager(members)
-    if (existing != null && !existing.canBeManagedBy(actor, members)) return false
+    if (existing != null && !existing.canEditBy(actor, members)) return false
     if (assigneeId.isNotEmpty() && (
         assigneeId == actor.id || members.none { it.id == assigneeId && it.familyId == actor.familyId }
     )) return false
 
+    if (assigneeId.isEmpty() && assignmentMode == RecurringAssignmentMode.EACH_MEMBER &&
+        selectedAssigneeIds.any { id -> id == actor.id || members.none { it.id == id && it.familyId == actor.familyId } }) return false
     val draft = (existing ?: RecurringSchedule(
         id = "", familyId = actor.familyId, title = "", createdByUserId = actor.id
     )).copy(
         assignedToUserId = assigneeId,
-        assignmentMode = if (assigneeId.isEmpty()) assignmentMode else RecurringAssignmentMode.SHARED
+        createdByUserId = if (existing?.canRecoverManagerBy(actor, members) == true) actor.id else existing?.createdByUserId ?: actor.id,
+        assignmentMode = if (assigneeId.isEmpty()) assignmentMode else RecurringAssignmentMode.SHARED,
+        selectedAssigneeIds = if (assigneeId.isEmpty()) selectedAssigneeIds else emptyList()
     )
     return draft.withCurrentManager(members).canBeManagedBy(actor, members)
 }

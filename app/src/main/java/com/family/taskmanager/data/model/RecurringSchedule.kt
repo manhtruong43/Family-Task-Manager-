@@ -3,6 +3,9 @@ package com.family.taskmanager.data.model
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import androidx.room.TypeConverter
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -53,23 +56,42 @@ data class RecurringSchedule(
     val assignmentMode: RecurringAssignmentMode = RecurringAssignmentMode.SHARED,
     /** Dữ liệu cũ DB 9; scheduler dùng cấu hình chung từ NotificationPreferences thay cho giá trị này. */
     @ColumnInfo(defaultValue = "30")
-    val reminderLeadMinutes: Int = Task.DEFAULT_REMINDER_LEAD_MINUTES
+    val reminderLeadMinutes: Int = Task.DEFAULT_REMINDER_LEAD_MINUTES,
+    @ColumnInfo(defaultValue = "'FIXED'")
+    val taskMode: TaskMode = TaskMode.FIXED,
+    @ColumnInfo(defaultValue = "1")
+    val targetCount: Int = 1,
+    /** Rỗng = lấy mọi người hợp lệ; có giá trị = chỉ những người đã chọn. */
+    @ColumnInfo(defaultValue = "''")
+    val selectedAssigneeIds: List<String> = emptyList()
 ) {
     /** Lịch trình có rơi vào ngày [date] không (không xét bật/tắt). */
-    fun occursOn(date: LocalDate): Boolean = when (repeatType) {
+    val isFlexibleWeekly: Boolean get() = taskMode == TaskMode.FLEXIBLE_WEEKLY
+
+    /** Một kỳ linh hoạt luôn là tuần Thứ Hai–Chủ Nhật, kể cả mở app giữa tuần. */
+    fun occurrenceDateFor(date: LocalDate): LocalDate =
+        if (isFlexibleWeekly) date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) else date
+
+    fun occursOn(date: LocalDate): Boolean = if (isFlexibleWeekly) date.dayOfWeek == DayOfWeek.MONDAY else when (repeatType) {
         RepeatType.DAILY -> true
         RepeatType.WEEKLY -> isDaySelected(daysOfWeekMask, date.dayOfWeek.value - 1)
     }
 
     /** Thời điểm hết hạn (epoch millis) của lần lặp vào ngày [date]. */
     fun dueAtMillis(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Long =
-        date.atStartOfDay(zone)
-            .plusMinutes(dueMinuteOfDay.toLong())
-            .toInstant()
-            .toEpochMilli()
+        (if (isFlexibleWeekly) occurrenceDateFor(date).plusDays(6) else date)
+            .atTime(dueMinuteOfDay.coerceIn(0, 1439) / 60, dueMinuteOfDay.coerceIn(0, 1439) % 60)
+            // Gap: dịch giờ địa phương tới trước theo độ dài gap. Overlap: chọn offset sớm hơn.
+            .atZone(zone).withEarlierOffsetAtOverlap().toInstant().toEpochMilli()
+
+    /** Đếm ngày địa phương thực sự có khoảng thời gian trước hạn, không tính ngày chỉ chạm 00:00. */
+    fun usableWorkDays(nowMillis: Long, zone: ZoneId = ZoneId.systemDefault()): Int =
+        FlexibleWorkDates.countAvailable(nowMillis, dueAtMillis(dateOf(nowMillis, zone), zone), zone)
+
+    fun maximumWeeklyRounds(): Int = if (dueMinuteOfDay.coerceIn(0, 1439) == 0) 6 else 7
 
     /** Id cố định cho nhiệm vụ sinh ra vào ngày [date] -> không bao giờ sinh trùng 2 lần. */
-    fun taskIdFor(date: LocalDate): String = "rec_${id}_${date.toEpochDay()}"
+    fun taskIdFor(date: LocalDate): String = "rec_${id}_${occurrenceDateFor(date).toEpochDay()}"
 
     /**
      * Dựng nhiệm vụ cho một kỳ từ danh sách thành viên mới nhất.
@@ -83,6 +105,7 @@ data class RecurringSchedule(
         zone: ZoneId = ZoneId.systemDefault()
     ): List<Task> {
         val effective = withCurrentManager(members)
+        if (!effective.hasSafeManager(members)) return emptyList()
         val assignees = effective.recipientsForOccurrence(members)
         val separateForEveryone = effective.assignedToUserId.isEmpty() &&
             effective.assignmentMode == RecurringAssignmentMode.EACH_MEMBER
@@ -101,7 +124,9 @@ data class RecurringSchedule(
                 deadlineTimestamp = dueAtMillis(date, zone),
                 createdAt = generatedAt,
                 openToAll = assignee == null,
-                reminderLeadMinutes = reminderLeadMinutes
+                reminderLeadMinutes = reminderLeadMinutes,
+                taskMode = taskMode,
+                targetCount = if (isFlexibleWeekly) targetCount else 1
             )
         }
     }
@@ -115,6 +140,7 @@ data class RecurringSchedule(
             actor.familyId.isBlank() || actor.familyId != familyId
         ) return false
         val effective = withCurrentManager(members)
+        if (!effective.hasSafeManager(members)) return false
         if (effective.assignedToUserId == actor.id) return false
         if (actor.id == effective.createdByUserId) return true
         return effective.assignedToUserId.isNotEmpty() ||
@@ -128,19 +154,41 @@ data class RecurringSchedule(
      * Repository lưu bản sửa trong transaction; bản tính này không tác động các Task đã sinh.
      */
     fun withCurrentManager(members: List<User>): RecurringSchedule {
-        val admins = members.filter { it.familyId == familyId && it.role == UserRole.ADMIN }
-            .distinctBy { it.id }.sortedBy { it.id }
-        if (admins.any { it.id == createdByUserId && it.id != assignedToUserId }) return this
-        val manager = admins.firstOrNull { it.id != assignedToUserId }
-        if (manager != null) return copy(createdByUserId = manager.id)
-        // Dữ liệu cũ giao cho phụ huynh duy nhất: không thể tự duyệt, chuyển về lịch chung trước khi nhận quản lý.
-        return if (admins.size == 1) copy(
+        val candidates = managerCandidates(members)
+        if (candidates.any { it.id == createdByUserId }) return this
+        candidates.firstOrNull()?.let { return copy(createdByUserId = it.id) }
+        val admins = members.filter { it.familyId == familyId && it.role == UserRole.ADMIN }.distinctBy { it.id }
+        // Giữ tương thích lịch cố định cũ. Lịch linh hoạt không được tự mở rộng tập người nhận.
+        return if (!isFlexibleWeekly && assignedToUserId.isNotEmpty() && admins.size == 1) copy(
             createdByUserId = admins.single().id,
             assignedToUserId = "",
             assignedToUserName = "",
-            assignmentMode = RecurringAssignmentMode.SHARED
-        ) else this
+            assignmentMode = RecurringAssignmentMode.SHARED,
+            selectedAssigneeIds = emptyList()
+        ) else copy(isActive = false)
     }
+
+    private fun managerCandidates(members: List<User>): List<User> = members
+        .filter { it.familyId == familyId && it.role == UserRole.ADMIN && it.id != assignedToUserId }
+        .filter { assignmentMode != RecurringAssignmentMode.EACH_MEMBER ||
+            selectedAssigneeIds.isEmpty() || it.id !in selectedAssigneeIds }
+        .distinctBy { it.id }.sortedBy { it.id }
+
+    fun hasSafeManager(members: List<User>): Boolean = managerCandidates(members).any { it.id == createdByUserId }
+
+    /** Chỉ mở form khôi phục. Repository vẫn bắt buộc kết quả lưu có quản lý không nhận việc. */
+    fun canRecoverManagerBy(actor: User?, members: List<User>): Boolean {
+        if (actor == null || actor.role != UserRole.ADMIN || actor.familyId != familyId || familyId.isBlank()) return false
+        if (members.none { it.id == actor.id && it.familyId == familyId && it.role == UserRole.ADMIN }) return false
+        val effective = withCurrentManager(members)
+        return !effective.isActive && !effective.hasSafeManager(members)
+    }
+
+    fun canEditBy(actor: User?, members: List<User>): Boolean =
+        canBeManagedBy(actor, members) || canRecoverManagerBy(actor, members)
+
+    fun hasMissingDedicatedRecipient(members: List<User>): Boolean =
+        assignedToUserId.isNotEmpty() && members.none { it.id == assignedToUserId && it.familyId == familyId }
 
     private fun recipientsForOccurrence(members: List<User>): List<User?> {
         val familyMembers = members.filter { it.familyId == familyId }.distinctBy { it.id }
@@ -148,13 +196,14 @@ data class RecurringSchedule(
             it.role == UserRole.ADMIN && it.id != worker.id
         }
         return when {
-            assignedToUserId.isNotEmpty() -> listOf(
+            assignedToUserId.isNotEmpty() -> listOfNotNull(
                 familyMembers.firstOrNull { it.id == assignedToUserId && hasReviewer(it) }
             )
             assignmentMode == RecurringAssignmentMode.EACH_MEMBER -> familyMembers.filter {
-                it.id != createdByUserId && hasReviewer(it)
+                it.id != createdByUserId && hasReviewer(it) &&
+                    (selectedAssigneeIds.isEmpty() || it.id in selectedAssigneeIds)
             }
-            else -> listOf(null)
+            else -> if (isFlexibleWeekly) emptyList() else listOf(null)
         }
     }
 
@@ -183,4 +232,16 @@ data class RecurringSchedule(
         fun formatMinuteOfDay(minuteOfDay: Int): String =
             "%02d:%02d".format(minuteOfDay / 60, minuteOfDay % 60)
     }
+}
+
+/** Định dạng Room thuần Java, giữ nguyên ID kể cả khi có dấu phân cách. */
+class RecurringRecipientIdsConverter {
+    @TypeConverter
+    fun encode(ids: List<String>): String = ids.joinToString("&") {
+        java.net.URLEncoder.encode(it, "UTF-8")
+    }
+
+    @TypeConverter
+    fun decode(value: String): List<String> = if (value.isEmpty()) emptyList() else
+        value.split("&").map { java.net.URLDecoder.decode(it, "UTF-8") }
 }

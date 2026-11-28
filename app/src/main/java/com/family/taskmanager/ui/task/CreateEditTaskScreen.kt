@@ -106,7 +106,8 @@ fun CreateEditTaskScreen(
     taskId: String? = null,
     /** Chế độ mặc định khi tạo mới: ONE_TIME / RECURRING / FLEXIBLE_WEEKLY. */
     initialCreationMode: String = TaskCreationMode.ONE_TIME.name,
-    recurringViewModel: RecurringScheduleViewModel = hiltViewModel()
+    recurringViewModel: RecurringScheduleViewModel = hiltViewModel(),
+    currentTimeMillis: () -> Long = System::currentTimeMillis
 ) {
     val isEditing = taskId != null
     val currentUser by viewModel.currentUser.collectAsState()
@@ -118,9 +119,11 @@ fun CreateEditTaskScreen(
             .getOrDefault(TaskCreationMode.ONE_TIME)
         mutableStateOf(parsed)
     }
-    val isRecurringMode = !isEditing && creationMode == TaskCreationMode.RECURRING
+    var repeatFlexibleWeekly by rememberSaveable { mutableStateOf(false) }
     val isFlexibleMode = (!isEditing && creationMode == TaskCreationMode.FLEXIBLE_WEEKLY) ||
         (isEditing && editingTask?.taskMode == TaskMode.FLEXIBLE_WEEKLY)
+    val isRecurringMode = !isEditing && (creationMode == TaskCreationMode.RECURRING ||
+        (isFlexibleMode && repeatFlexibleWeekly))
 
     // Dùng rememberSaveable để dữ liệu đang nhập không bị mất khi xoay màn hình
     var title by rememberSaveable { mutableStateOf("") }
@@ -149,19 +152,19 @@ fun CreateEditTaskScreen(
     // Hạn chót mặc định: 20:00 ngày mai (hoặc 20:00 Chủ Nhật tuần này nếu mở chế độ Linh hoạt tuần)
     var selectedDeadlineTimestamp by rememberSaveable {
         val initialDeadline = if (creationMode == TaskCreationMode.FLEXIBLE_WEEKLY) {
-            defaultFlexibleWeeklyDeadlineMillis()
+            defaultFlexibleWeeklyDeadlineMillis(currentTimeMillis())
         } else {
-            defaultTaskDeadlineMillis()
+            defaultTaskDeadlineMillis(currentTimeMillis())
         }
         mutableLongStateOf(initialDeadline)
     }
     var userTouchedDeadline by rememberSaveable { mutableStateOf(false) }
     var originalDeadlineTimestamp by rememberSaveable { mutableStateOf<Long?>(null) }
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var nowMillis by remember { mutableLongStateOf(currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(10_000L)
-            nowMillis = System.currentTimeMillis()
+            nowMillis = currentTimeMillis()
         }
     }
 
@@ -192,31 +195,34 @@ fun CreateEditTaskScreen(
         TimePickerDialog(
             context,
             { _, hourOfDay, minute ->
-                val currentNow = System.currentTimeMillis()
+                val currentNow = currentTimeMillis()
                 nowMillis = currentNow
                 userTouchedDeadline = true
-                selectedDeadlineTimestamp = applySelectedTimePreservingDate(
-                    currentDeadlineMillis = selectedDeadlineTimestamp,
-                    hourOfDay = hourOfDay,
-                    minute = minute,
-                    nowMillis = currentNow,
-                    originalDeadlineMillis = originalDeadlineTimestamp
-                )
+                recurringDueMinute = hourOfDay * 60 + minute
+                if (!(isRecurringMode && isFlexibleMode)) {
+                    selectedDeadlineTimestamp = applySelectedTimePreservingDate(
+                        currentDeadlineMillis = selectedDeadlineTimestamp,
+                        hourOfDay = hourOfDay,
+                        minute = minute,
+                        nowMillis = currentNow,
+                        originalDeadlineMillis = originalDeadlineTimestamp
+                    )
+                }
             },
-            current.get(Calendar.HOUR_OF_DAY),
-            current.get(Calendar.MINUTE),
+            if (isRecurringMode && isFlexibleMode) recurringDueMinute / 60 else current.get(Calendar.HOUR_OF_DAY),
+            if (isRecurringMode && isFlexibleMode) recurringDueMinute % 60 else current.get(Calendar.MINUTE),
             true
         ).show()
     }
 
     val showDatePicker: (Boolean) -> Unit = { openTimeAfterDate ->
         val current = Calendar.getInstance().apply {
-            timeInMillis = if (selectedDeadlineTimestamp > 0L) selectedDeadlineTimestamp else System.currentTimeMillis()
+            timeInMillis = if (selectedDeadlineTimestamp > 0L) selectedDeadlineTimestamp else currentTimeMillis()
         }
         DatePickerDialog(
             context,
             { _, year, month, dayOfMonth ->
-                nowMillis = System.currentTimeMillis()
+                nowMillis = currentTimeMillis()
                 userTouchedDeadline = true
                 selectedDeadlineTimestamp = applySelectedDatePreservingTime(
                     currentDeadlineMillis = selectedDeadlineTimestamp,
@@ -233,7 +239,7 @@ fun CreateEditTaskScreen(
             current.get(Calendar.MONTH),
             current.get(Calendar.DAY_OF_MONTH)
         ).apply {
-            datePicker.minDate = startOfDayMillis(System.currentTimeMillis())
+            datePicker.minDate = startOfDayMillis(currentTimeMillis())
         }.show()
     }
 
@@ -249,7 +255,7 @@ fun CreateEditTaskScreen(
     val eachSelected = assignableMembers.filter { it.id in eachSelectedIds }
     val assigneeValid = if (isEditing) (!isFlexibleMode || !selectedAssigneeId.isNullOrBlank())
         else eachSelectedIds.isNotEmpty() && eachSelected.size == eachSelectedIds.size
-    val recurringDaysValid = !isRecurringMode || repeatType == RepeatType.DAILY || (daysOfWeekMask and RecurringSchedule.ALL_DAYS_MASK) != 0
+    val recurringDaysValid = !isRecurringMode || isFlexibleMode || repeatType == RepeatType.DAILY || (daysOfWeekMask and RecurringSchedule.ALL_DAYS_MASK) != 0
 
     // Chế độ sửa: điền sẵn dữ liệu cũ đúng 1 lần (xoay màn hình không bị ghi đè lại)
     var prefilled by rememberSaveable { mutableStateOf(false) }
@@ -276,7 +282,9 @@ fun CreateEditTaskScreen(
         viewModel = recurringViewModel,
         store = viewModel.recurringDraftStore,
         onRestore = { draft ->
-            creationMode = TaskCreationMode.RECURRING
+            creationMode = if (draft.taskMode == TaskMode.FLEXIBLE_WEEKLY) TaskCreationMode.FLEXIBLE_WEEKLY else TaskCreationMode.RECURRING
+            repeatFlexibleWeekly = draft.taskMode == TaskMode.FLEXIBLE_WEEKLY
+            flexibleTargetCount = draft.targetCount.coerceIn(Task.MIN_FLEXIBLE_TARGET_COUNT, Task.MAX_FLEXIBLE_TARGET_COUNT)
             title = draft.title
             description = draft.description
             pointsText = draft.points
@@ -296,13 +304,22 @@ fun CreateEditTaskScreen(
     val busy = isSaving || isSavingTask || recurringSession.processing
     val formBlocked = busy || !recurringSession.initialized || (isRecurringMode && !recurringSession.formReady)
     val taskTypeSwitchEnabled = !busy && recurringSession.initialized && recurringSession.editingId == null
+    val flexibleRecurringDueMinute = recurringDueMinute
+    val recurringConfigurationValid = !isRecurringMode || !isFlexibleMode ||
+        flexibleTargetCount <= (if (flexibleRecurringDueMinute == 0) 6 else 7)
     val recurringAssigneeId = if (eachSelectedIds.size == 1) eachSelectedIds.single() else ""
-    val recurringAssignmentMode = if (eachSelectedIds.size >= 2 && assignMode == AssignMode.EACH)
+    val recurringAssignmentMode = if (isFlexibleMode || (eachSelectedIds.size >= 2 && assignMode == AssignMode.EACH))
         RecurringAssignmentMode.EACH_MEMBER else RecurringAssignmentMode.SHARED
     val recurringPermission = !isRecurringMode || canManageRecurringDraft(
-        recurringSession.initial, currentUser?.id, members, recurringAssigneeId, recurringAssignmentMode
+        recurringSession.initial, currentUser?.id, members, recurringAssigneeId, recurringAssignmentMode,
+        if (recurringAssigneeId.isEmpty() && recurringAssignmentMode == RecurringAssignmentMode.EACH_MEMBER) eachSelectedIds else emptyList()
     )
     BackHandler { if (!busy) recurringSession.close() }
+    LaunchedEffect(isFlexibleMode, flexibleTargetCount, repeatFlexibleWeekly) {
+        if (isFlexibleMode && !isEditing && !repeatFlexibleWeekly && !userTouchedDeadline) {
+            selectedDeadlineTimestamp = defaultFlexibleWeeklyDeadlineMillis(currentTimeMillis(), minimumWorkDays = flexibleTargetCount)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -357,6 +374,7 @@ fun CreateEditTaskScreen(
                         RecurringResult.PERSISTENCE_ERROR -> R.string.rec_err_storage
                         RecurringResult.INVALID_ASSIGNEE, RecurringResult.NOT_ALLOWED -> R.string.rec_err_permission_changed
                         RecurringResult.NOT_FOUND -> R.string.rec_err_general
+                        RecurringResult.INVALID_CONFIGURATION -> R.string.rec_err_configuration
                         else -> null
                     }
                     message?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
@@ -376,7 +394,7 @@ fun CreateEditTaskScreen(
                         onClick = {
                             creationMode = TaskCreationMode.ONE_TIME
                             if (!userTouchedDeadline) {
-                                selectedDeadlineTimestamp = defaultTaskDeadlineMillis()
+                                selectedDeadlineTimestamp = defaultTaskDeadlineMillis(currentTimeMillis())
                             }
                         },
                         label = { Text(stringResource(R.string.tk_type_one_time), fontSize = 12.sp, maxLines = 1) },
@@ -392,12 +410,7 @@ fun CreateEditTaskScreen(
                     FilterChip(
                         enabled = taskTypeSwitchEnabled,
                         selected = creationMode == TaskCreationMode.FLEXIBLE_WEEKLY,
-                        onClick = {
-                            creationMode = TaskCreationMode.FLEXIBLE_WEEKLY
-                            if (!userTouchedDeadline) {
-                                selectedDeadlineTimestamp = defaultFlexibleWeeklyDeadlineMillis()
-                            }
-                        },
+                        onClick = { creationMode = TaskCreationMode.FLEXIBLE_WEEKLY },
                         label = { Text(stringResource(R.string.tk_type_flexible_weekly), fontSize = 12.sp, maxLines = 1) },
                         modifier = Modifier.weight(1.2f)
                     )
@@ -641,12 +654,30 @@ fun CreateEditTaskScreen(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text(stringResource(R.string.tk_flexible_daily_hint), fontSize = 12.sp)
+                if (!recurringConfigurationValid) Text(stringResource(R.string.rec_err_configuration),
+                    color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                if (!isEditing) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = repeatFlexibleWeekly, enabled = taskTypeSwitchEnabled,
+                            onCheckedChange = { repeatFlexibleWeekly = it })
+                        Text(stringResource(R.string.tk_flexible_repeat_weekly))
+                    }
+                    if (repeatFlexibleWeekly) Text(
+                        stringResource(R.string.tk_flexible_repeat_hint), fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
             // Cấu hình THỜI HẠN: nếu Lặp lại -> chọn Hằng ngày / Hằng tuần + Thứ + Giờ; còn lại -> Date + Time Picker
-            if (isRecurringMode) {
+            if (isRecurringMode && isFlexibleMode) {
+                Text(stringResource(R.string.tk_flexible_sunday_deadline), fontWeight = FontWeight.Bold)
+                OutlinedButton(enabled = !formBlocked, onClick = showTimePicker) {
+                    Text(RecurringSchedule.formatMinuteOfDay(recurringDueMinute))
+                }
+            } else if (isRecurringMode) {
                 Text(stringResource(R.string.rec_field_repeat), fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -893,11 +924,14 @@ fun CreateEditTaskScreen(
                             assigneeId = recurringAssigneeId,
                             priority = selectedPriority,
                             points = points ?: 1,
-                            repeatType = repeatType,
-                            daysOfWeekMask = daysOfWeekMask,
-                            dueMinuteOfDay = recurringDueMinute,
+                            repeatType = if (isFlexibleMode) RepeatType.WEEKLY else repeatType,
+                            daysOfWeekMask = if (isFlexibleMode) 1 else daysOfWeekMask,
+                            dueMinuteOfDay = if (isFlexibleMode) flexibleRecurringDueMinute else recurringDueMinute,
                             assignmentMode = recurringAssignMode,
-                            reminderLeadMinutes = reminderLeadMinutes
+                            reminderLeadMinutes = reminderLeadMinutes,
+                            taskMode = if (isFlexibleMode) TaskMode.FLEXIBLE_WEEKLY else TaskMode.FIXED,
+                            targetCount = if (isFlexibleMode) flexibleTargetCount else 1,
+                            selectedAssigneeIds = if (recurringAssigneeId.isEmpty() && recurringAssignMode == RecurringAssignmentMode.EACH_MEMBER) eachSelectedIds else emptyList()
                         )
                         recurringSession.save(
                             UnifiedRecurringDraft(
@@ -906,14 +940,15 @@ fun CreateEditTaskScreen(
                                 title = title, description = description, points = pointsText,
                                 priority = selectedPriority, assigneeIds = eachSelectedIds,
                                 assignmentMode = recurringAssignMode, repeatType = repeatType,
-                                daysMask = daysOfWeekMask, dueMinute = recurringDueMinute
+                                daysMask = input.daysOfWeekMask, dueMinute = input.dueMinuteOfDay,
+                                taskMode = input.taskMode, targetCount = input.targetCount
                             ),
                             input
                         )
                         return@Button
                     }
 
-                    val clickNow = System.currentTimeMillis()
+                    val clickNow = currentTimeMillis()
                     nowMillis = clickNow
                     if (!isDeadlineSelectionValid(selectedDeadlineTimestamp, isEditing, originalDeadlineTimestamp, clickNow)) {
                         Toast.makeText(context, context.getString(R.string.tk_deadline_past_error), Toast.LENGTH_SHORT).show()
@@ -991,7 +1026,7 @@ fun CreateEditTaskScreen(
                         )
                     }
                 },
-                enabled = title.isNotBlank() && pointsValid && assigneeValid && deadlineValid && recurringDaysValid && !formBlocked && recurringPermission &&
+                enabled = title.isNotBlank() && pointsValid && assigneeValid && deadlineValid && recurringDaysValid && recurringConfigurationValid && !formBlocked && recurringPermission &&
                         (!isEditing || (editingTask != null && prefilled)),
                 modifier = Modifier
                     .fillMaxWidth()

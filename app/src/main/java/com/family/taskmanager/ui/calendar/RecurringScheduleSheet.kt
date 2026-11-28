@@ -4,9 +4,14 @@ import android.app.TimePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -404,6 +409,7 @@ fun RecurringScheduleSheet(
                             canManage = isAdmin && schedule.canBeManagedBy(
                                 members.firstOrNull { it.id == currentUserId }, members
                             ),
+                            canEdit = isAdmin && schedule.canEditBy(members.firstOrNull { it.id == currentUserId }, members),
                             enabled = !dismissBlocked(),
                             onToggleActive = { active -> onToggleActive(schedule, active) },
                             onEdit = {
@@ -466,7 +472,7 @@ fun RecurringScheduleSheet(
                 titleRes, R.string.rec_err_general, closeEditor, dismissBlocked = dismissBlocked()
             )
             targetId != null && interruptedEditReview -> {
-                val canEdit = target?.canBeManagedBy(members.firstOrNull { it.id == currentUserId }, members) == true
+                val canEdit = target?.canEditBy(members.firstOrNull { it.id == currentUserId }, members) == true
                 AlertDialog(
                     onDismissRequest = closeEditor,
                     title = { Text(stringResource(R.string.rec_interrupted_edit_title)) },
@@ -485,7 +491,7 @@ fun RecurringScheduleSheet(
             }
             targetId == null && lookup?.status == CreationRequestStatus.COMMITTED -> {
                 val committed = requireNotNull(lookup.schedule)
-                val canEdit = committed.canBeManagedBy(members.firstOrNull { it.id == currentUserId }, members)
+                val canEdit = committed.canEditBy(members.firstOrNull { it.id == currentUserId }, members)
                 AlertDialog(
                     onDismissRequest = closeEditor,
                     properties = DialogProperties(dismissOnBackPress = !dismissBlocked(), dismissOnClickOutside = !dismissBlocked()),
@@ -594,6 +600,7 @@ private fun RecurringEditorMessage(
 private fun ScheduleCard(
     schedule: RecurringSchedule,
     canManage: Boolean,
+    canEdit: Boolean,
     enabled: Boolean,
     onToggleActive: (Boolean) -> Unit,
     onEdit: () -> Unit,
@@ -663,7 +670,7 @@ private fun ScheduleCard(
                     Text(stringResource(R.string.rec_paused), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
                 }
             }
-            if (canManage) {
+            if (canEdit || canManage) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -677,10 +684,10 @@ private fun ScheduleCard(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    IconButton(onClick = onEdit, enabled = enabled) {
+                    if (canEdit) IconButton(onClick = onEdit, enabled = enabled) {
                         Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.rec_edit), tint = Color.White.copy(alpha = 0.85f))
                     }
-                    IconButton(onClick = onDelete, enabled = enabled) {
+                    if (canManage) IconButton(onClick = onDelete, enabled = enabled) {
                         Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.rec_delete), tint = RecRed)
                     }
                 }
@@ -691,7 +698,7 @@ private fun ScheduleCard(
 
 // ─────────────────────────── Hộp thoại tạo / sửa ───────────────────────────
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun RecurringEditorDialog(
     initial: RecurringSchedule?,
@@ -712,6 +719,10 @@ private fun RecurringEditorDialog(
     var description by rememberSaveable { mutableStateOf(initial?.description ?: "") }
     var pointsText by rememberSaveable { mutableStateOf((initial?.points ?: 10).toString()) }
     var assigneeId by rememberSaveable { mutableStateOf(initial?.assignedToUserId ?: "") }
+    var selectedIds by rememberSaveable { mutableStateOf(initial?.selectedAssigneeIds.orEmpty()) }
+    var allRecipients by rememberSaveable { mutableStateOf(initial?.selectedAssigneeIds.isNullOrEmpty()) }
+    val flexible = initial?.isFlexibleWeekly == true
+    var targetCount by rememberSaveable { mutableIntStateOf(initial?.targetCount ?: 1) }
     var assignmentMode by rememberSaveable {
         mutableStateOf(initial?.assignmentMode ?: RecurringAssignmentMode.SHARED)
     }
@@ -724,13 +735,18 @@ private fun RecurringEditorDialog(
 
     val points = pointsText.toIntOrNull()
     val pointsValid = points != null && points in 1..RecurringSchedule.MAX_POINTS
-    val daysValid = repeatType == RepeatType.DAILY || daysMask != 0
-    val canManageDraft = canManageRecurringDraft(initial, currentUserId, familyMembers, assigneeId, assignmentMode)
-    val canSave = title.isNotBlank() && pointsValid && daysValid && canManageDraft && !isProcessing
+    val daysValid = flexible || repeatType == RepeatType.DAILY || daysMask != 0
+    val effectiveMode = if (flexible && assigneeId.isEmpty()) RecurringAssignmentMode.EACH_MEMBER else assignmentMode
+    val effectiveIds = if (allRecipients || assigneeId.isNotEmpty() || effectiveMode != RecurringAssignmentMode.EACH_MEMBER) emptyList() else selectedIds
+    val recipientsValid = assigneeId.isNotEmpty() || effectiveMode != RecurringAssignmentMode.EACH_MEMBER || allRecipients || selectedIds.isNotEmpty()
+    val configurationValid = !flexible || targetCount <= if (dueMinute == 0) 6 else 7
+    val canManageDraft = canManageRecurringDraft(initial, currentUserId, familyMembers, assigneeId, effectiveMode, effectiveIds)
+    val canSave = title.isNotBlank() && pointsValid && daysValid && recipientsValid && configurationValid && canManageDraft && !isProcessing
     val resultMessage = when (actionResult) {
         RecurringResult.PERSISTENCE_ERROR -> R.string.rec_err_storage
         RecurringResult.NOT_ALLOWED, RecurringResult.INVALID_ASSIGNEE -> R.string.rec_err_permission_changed
         RecurringResult.NOT_FOUND -> R.string.rec_err_general
+        RecurringResult.INVALID_CONFIGURATION -> R.string.rec_err_configuration
         else -> null
     }
 
@@ -799,7 +815,7 @@ private fun RecurringEditorDialog(
                             enabled = !isProcessing,
                             selected = assigneeId.isEmpty(),
                             onClick = { assigneeId = "" },
-                            label = { Text(stringResource(R.string.rec_everyone)) },
+                            label = { Text(stringResource(if (flexible) R.string.rec_group_recipients else R.string.rec_everyone)) },
                             colors = recChipColors()
                         )
                     }
@@ -816,10 +832,10 @@ private fun RecurringEditorDialog(
 
                 if (assigneeId.isEmpty()) {
                     SectionLabel(stringResource(R.string.rec_field_assignment_mode))
-                    RecurringAssignmentMode.entries.forEach { mode ->
+                    RecurringAssignmentMode.entries.filter { !flexible || it == RecurringAssignmentMode.EACH_MEMBER }.forEach { mode ->
                         FilterChip(
                             enabled = !isProcessing,
-                            selected = assignmentMode == mode,
+                            selected = effectiveMode == mode,
                             onClick = { assignmentMode = mode },
                             label = {
                                 Text(
@@ -836,12 +852,46 @@ private fun RecurringEditorDialog(
                     }
                     Text(
                         stringResource(
-                            if (assignmentMode == RecurringAssignmentMode.SHARED) R.string.rec_mode_shared_hint
+                            if (effectiveMode == RecurringAssignmentMode.SHARED) R.string.rec_mode_shared_hint
                             else R.string.rec_mode_each_hint
                         ),
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 12.sp
                     )
+                }
+                if (assigneeId.isEmpty() && effectiveMode == RecurringAssignmentMode.EACH_MEMBER) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().testTag("rec-all-recipients").toggleable(
+                            value = allRecipients, enabled = !isProcessing, role = Role.Checkbox,
+                            onValueChange = { checked ->
+                                allRecipients = checked
+                                selectedIds = if (checked) emptyList() else assignableMembers.map { it.id }
+                            })) {
+                        Checkbox(checked = allRecipients, onCheckedChange = null)
+                        Text(stringResource(R.string.rec_all_eligible), color = Color.White)
+                    }
+                    (assignableMembers.map { it.id } + selectedIds).distinct().forEach { id ->
+                        val member = familyMembers.firstOrNull { it.id == id }
+                        val checked = if (allRecipients) member != null else id in selectedIds
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().testTag("rec-recipient-$id").toggleable(
+                                value = checked, enabled = !isProcessing && !allRecipients, role = Role.Checkbox,
+                                onValueChange = { selected ->
+                                    selectedIds = if (selected) (selectedIds + id).distinct() else selectedIds - id
+                                })) {
+                            Checkbox(checked = checked, onCheckedChange = null)
+                            Text(member?.name ?: stringResource(R.string.rec_departed_recipient, id.take(8)),
+                                color = if (member == null) RecRed else Color.White)
+                        }
+                    }
+                    if (!recipientsValid) Text(stringResource(R.string.rec_select_at_least_one), color = RecRed)
+                }
+                if (assigneeId.isNotEmpty() && familyMembers.none { it.id == assigneeId }) {
+                    Text(stringResource(R.string.rec_missing_recipient, initial?.assignedToUserName.orEmpty()), color = RecRed)
+                }
+                if (!configurationValid) Text(stringResource(R.string.rec_err_configuration), color = RecRed)
+                if (initial?.canRecoverManagerBy(familyMembers.firstOrNull { it.id == currentUserId }, familyMembers) == true) {
+                    Text(stringResource(R.string.rec_recover_manager_hint), color = RecAccent)
                 }
                 if (!canManageDraft) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -870,6 +920,22 @@ private fun RecurringEditorDialog(
                     }
                 }
 
+                if (flexible) {
+                    SectionLabel(stringResource(R.string.tk_flexible_target_label, targetCount))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        (Task.MIN_FLEXIBLE_TARGET_COUNT..Task.MAX_FLEXIBLE_TARGET_COUNT).forEach { count ->
+                            FilterChip(selected = targetCount == count, enabled = !isProcessing,
+                                onClick = { targetCount = count }, label = { Text("$count") },
+                                modifier = Modifier.testTag("rec-target-$count"), colors = recChipColors())
+                        }
+                    }
+                    Text(stringResource(R.string.tk_flexible_daily_hint), color = Color.White, fontSize = 12.sp)
+                    Text(stringResource(R.string.tk_flexible_sunday_deadline), color = Color.White, fontSize = 12.sp)
+                } else {
                 // Lặp lại
                 SectionLabel(stringResource(R.string.rec_field_repeat))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -910,6 +976,7 @@ private fun RecurringEditorDialog(
                     }
                 }
 
+                }
                 // Giờ hạn chót trong ngày
                 SectionLabel(
                     stringResource(R.string.rec_field_due, RecurringSchedule.formatMinuteOfDay(dueMinute))
@@ -946,8 +1013,11 @@ private fun RecurringEditorDialog(
                             repeatType = repeatType,
                             daysOfWeekMask = daysMask,
                             dueMinuteOfDay = dueMinute,
-                            assignmentMode = assignmentMode,
-                            reminderLeadMinutes = initial?.reminderLeadMinutes ?: Task.DEFAULT_REMINDER_LEAD_MINUTES
+                            assignmentMode = effectiveMode,
+                            reminderLeadMinutes = initial?.reminderLeadMinutes ?: Task.DEFAULT_REMINDER_LEAD_MINUTES,
+                            taskMode = initial?.taskMode ?: com.family.taskmanager.data.model.TaskMode.FIXED,
+                            targetCount = if (flexible) targetCount else 1,
+                            selectedAssigneeIds = effectiveIds
                         )
                     )
                 },
@@ -1002,6 +1072,7 @@ private fun DayToggle(label: String, selected: Boolean, enabled: Boolean, onClic
 @Composable
 fun repeatDescription(schedule: RecurringSchedule): String {
     val time = RecurringSchedule.formatMinuteOfDay(schedule.dueMinuteOfDay)
+    if (schedule.isFlexibleWeekly) return stringResource(R.string.rec_repeat_flexible, schedule.targetCount, time)
     if (schedule.repeatsEveryDay()) return stringResource(R.string.rec_repeat_daily, time)
     val dayLabels = stringArrayResource(R.array.rec_days_short)
     val days = dayLabels.indices
@@ -1014,6 +1085,7 @@ fun repeatDescription(schedule: RecurringSchedule): String {
 private fun assigneeLabel(schedule: RecurringSchedule): String =
     when {
         schedule.assignedToUserId.isNotBlank() -> schedule.assignedToUserName
+        schedule.selectedAssigneeIds.isNotEmpty() -> stringResource(R.string.rec_selected_count, schedule.selectedAssigneeIds.size)
         schedule.assignmentMode == RecurringAssignmentMode.EACH_MEMBER -> stringResource(R.string.rec_everyone_each)
         else -> stringResource(R.string.rec_everyone_shared)
     }

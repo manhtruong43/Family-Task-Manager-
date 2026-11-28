@@ -144,6 +144,7 @@ fun CalendarScreen(
                     RecurringResult.NO_DAYS -> context.getString(R.string.rec_err_days)
                     RecurringResult.NOT_FOUND -> context.getString(R.string.rec_err_general)
                     RecurringResult.INVALID_ASSIGNEE -> context.getString(R.string.rec_err_assignee)
+                    RecurringResult.INVALID_CONFIGURATION -> context.getString(R.string.rec_err_configuration)
                 }
             )
         }

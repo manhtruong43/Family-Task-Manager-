@@ -63,13 +63,13 @@ class RecurringMigrationTest {
         createFixture(6)
         assertTrue(context.getDatabasePath(databaseName).isFile)
         var db = openRoom()
-        assertEquals(11, db.openHelper.writableDatabase.version) // upgrade + Room validation
+        assertEquals(13, db.openHelper.writableDatabase.version) // upgrade + Room validation
 
         // Đóng/mở lại để kiểm tra cả identity/schema của DB đã được nâng cấp.
         db.close()
         room = null
         db = openRoom()
-        assertEquals(11, db.openHelper.writableDatabase.version)
+        assertEquals(13, db.openHelper.writableDatabase.version)
         val schedules = db.recurringScheduleDao().observeByFamily(family).first()
         assertEquals(2, schedules.size)
         assertTrue(schedules.all { it.assignmentMode == RecurringAssignmentMode.SHARED })
@@ -115,7 +115,7 @@ class RecurringMigrationTest {
     @Test fun migrate7to8_keepsData() = runBlocking<Unit> {
         createFixture(7)
         var db = openRoom()
-        assertEquals(11, db.openHelper.writableDatabase.version)
+        assertEquals(13, db.openHelper.writableDatabase.version)
         val schedules = db.recurringScheduleDao().getByFamilyOnce(family)
         val tasks = db.taskDao().getTasksByFamily(family).first().sortedBy { it.id }
         assertEquals(2, schedules.size)
@@ -142,7 +142,7 @@ class RecurringMigrationTest {
     @Test fun migrate8to9_keepsDataAndSetsFlexibleAndReminderDefaults() = runBlocking<Unit> {
         createFixture(8)
         val db = openRoom()
-        assertEquals(11, db.openHelper.writableDatabase.version)
+        assertEquals(13, db.openHelper.writableDatabase.version)
         val schedules = db.recurringScheduleDao().getByFamilyOnce(family)
         val tasks = db.taskDao().getTasksByFamily(family).first()
         assertEquals(2, schedules.size)
@@ -159,7 +159,7 @@ class RecurringMigrationTest {
             old.execSQL("UPDATE users SET points = 51 WHERE id = 'na'")
         }
         var db = openRoom()
-        assertEquals(11, db.openHelper.writableDatabase.version) // production migration + Room validation
+        assertEquals(13, db.openHelper.writableDatabase.version) // production migration + Room validation
         val tasks = db.taskDao().getTasksByFamily(family).first().sortedBy { it.id }
         val awards = db.taskApprovalDao().getByFamily(family).sortedBy { it.taskId }
         assertEquals(2, awards.size)
@@ -217,7 +217,7 @@ class RecurringMigrationTest {
                 "assignedToUserName = '', status = 'TODO' WHERE openToAll = 1")
         }
         var db = openRoom()
-        assertEquals(11, db.openHelper.writableDatabase.version)
+        assertEquals(13, db.openHelper.writableDatabase.version)
         assertEquals(42, db.userDao().getUserByIdSync("na")!!.points)
         val award = db.taskApprovalDao().getByFamily(family).single()
         assertEquals("Na", award.workerName)
@@ -237,6 +237,98 @@ class RecurringMigrationTest {
         db.taskDao().deleteTask(dedicated)
         assertTrue(db.deadlineReminderDao().getAll().isEmpty())
         assertEquals(award, db.taskApprovalDao().getByFamily(family).single())
+    }
+
+    @Test fun migrate11to12_preservesDataAndDoesNotInventWorkDaysOrRepeatModes() = runBlocking<Unit> {
+        val taskId = "rec_legacy-na_" + day.toEpochDay()
+        createFixture(11) { old ->
+            old.row("task_approvals", "taskId" to taskId, "submissionRevision" to 1,
+                "familyId" to family, "userId" to "na", "points" to 17,
+                "taskCreatedAt" to 1000L, "approvedAt" to 2000L, "workerName" to "Na")
+        }
+        var db = openRoom()
+        assertEquals(13, db.openHelper.writableDatabase.version)
+        val tasks = db.taskDao().getTasksByFamily(family).first()
+        val schedules = db.recurringScheduleDao().getByFamilyOnce(family)
+        val awards = db.taskApprovalDao().getByFamily(family)
+        assertTrue(tasks.all { it.proofSubmittedEpochDay == -1L })
+        assertTrue(schedules.all { !it.isFlexibleWeekly && it.targetCount == 1 && it.selectedAssigneeIds.isEmpty() })
+        assertTrue(schedules.all { it.lastGeneratedEpochDay == day.toEpochDay() })
+        assertEquals(-1L, awards.single().workEpochDay)
+        assertEquals(42, db.userDao().getUserByIdSync("na")!!.points)
+        db.close()
+        room = null
+        db = openRoom()
+        assertEquals(tasks, db.taskDao().getTasksByFamily(family).first())
+        assertEquals(schedules, db.recurringScheduleDao().getByFamilyOnce(family))
+        assertEquals(awards, db.taskApprovalDao().getByFamily(family))
+    }
+
+    @Test fun legacyPendingProofKeepsUnknownWorkDay_andDoesNotConsumeToday() = runBlocking<Unit> {
+        val taskId = "rec_legacy-shared_" + day.toEpochDay()
+        val deadline = System.currentTimeMillis() + 7 * 86_400_000L
+        createFixture(11) { old ->
+            old.execSQL("UPDATE tasks SET taskMode = 'FLEXIBLE_WEEKLY', targetCount = 3, openToAll = 0, " +
+                "deadlineTimestamp = $deadline WHERE id = '$taskId'")
+        }
+        var db = openRoom()
+        val pending = db.taskDao().getTaskById(taskId)!!
+        assertEquals(-1L, pending.proofSubmittedEpochDay)
+        val prefs = NotificationPreferences(context).also { it.setEnabled(false) }
+        val repository = TaskRepository(context, db, db.taskDao(), db.userDao(), db.notificationDao(),
+            db.taskReactionDao(), PushNotificationService(context, prefs))
+        val parent = db.userDao().getUserByIdSync("mom")!!
+        val worker = db.userDao().getUserByIdSync("na")!!
+        assertEquals(TaskActionResult.SUCCESS, repository.approveTask(pending, parent))
+        assertEquals(-1L, db.taskApprovalDao().getByFamily(family).single().workEpochDay)
+        assertEquals(TaskActionResult.SUCCESS, repository.submitTaskProof(taskId, "today.jpg", "", worker))
+        val todayPending = db.taskDao().getTaskById(taskId)!!
+        assertTrue(todayPending.proofSubmittedEpochDay >= 0)
+        assertEquals(TaskActionResult.SUCCESS, repository.approveTask(todayPending, parent))
+        assertEquals(TaskActionResult.DAILY_LIMIT_REACHED, repository.submitTaskProof(taskId, "extra.jpg", "", worker))
+        val receipts = db.taskApprovalDao().getByFamily(family)
+        assertEquals(setOf(-1L, todayPending.proofSubmittedEpochDay), receipts.map { it.workEpochDay }.toSet())
+        assertEquals(76, db.userDao().getUserByIdSync("na")!!.points) // 42 retained + 2 x 17
+        db.close()
+        room = null
+        db = openRoom()
+        assertEquals(receipts, db.taskApprovalDao().getByFamily(family))
+    }
+
+    @Test fun migrate12to13_preservesPendingProof_andAllowsNextDateBeforeReview() = runBlocking<Unit> {
+        val taskId = "rec_legacy-shared_" + day.toEpochDay()
+        val monday = LocalDate.of(2099, 6, 1)
+            .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+        val now = monday.atTime(12, 0).toInstant(ZoneOffset.UTC)
+        val deadline = monday.plusDays(6).atTime(20, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        createFixture(12) { old ->
+            old.execSQL("UPDATE tasks SET taskMode = 'FLEXIBLE_WEEKLY', targetCount = 7, openToAll = 0, " +
+                "proofSubmittedEpochDay = ${monday.toEpochDay()}, deadlineTimestamp = $deadline WHERE id = '$taskId'")
+        }
+        var db = openRoom()
+        assertEquals(13, db.openHelper.writableDatabase.version)
+        val migrated = db.taskSubmissionDao().getForTask(taskId).single()
+        assertEquals("shared-proof.jpg", migrated.proofImageUrl)
+        assertEquals(monday.toEpochDay(), migrated.workEpochDay)
+        assertEquals(1, db.taskDao().getTaskById(taskId)!!.pendingSubmissionCount)
+        assertEquals(42, db.userDao().getUserByIdSync("na")!!.points)
+        db.close()
+        room = null
+        db = openRoom()
+        assertEquals(migrated, db.taskSubmissionDao().getForTask(taskId).single())
+        val prefs = NotificationPreferences(context).also { it.setEnabled(false) }
+        val repo = TaskRepository(context, db, db.taskDao(), db.userDao(), db.notificationDao(),
+            db.taskReactionDao(), PushNotificationService(context, prefs))
+        repo.clock = java.time.Clock.fixed(now.plusSeconds(86_400), ZoneOffset.UTC)
+        val worker = db.userDao().getUserByIdSync("na")!!
+        val parent = db.userDao().getUserByIdSync("mom")!!
+        assertEquals(TaskActionResult.SUCCESS, repo.submitTaskProof(taskId, "tuesday.jpg", "", worker))
+        val task = db.taskDao().getTaskById(taskId)!!
+        assertEquals(2, task.pendingSubmissionCount)
+        assertEquals(TaskActionResult.SUCCESS, repo.approveTask(migrated.asReviewTask(task), parent))
+        assertEquals(TaskActionResult.INVALID_STATE, repo.approveTask(migrated.asReviewTask(task), parent))
+        assertEquals(monday.toEpochDay(), db.taskApprovalDao().getByFamily(family).single().workEpochDay)
+        assertEquals(59, db.userDao().getUserByIdSync("na")!!.points)
     }
 
     private fun createFixture(version: Int, modify: (SQLiteDatabase) -> Unit = {}) {

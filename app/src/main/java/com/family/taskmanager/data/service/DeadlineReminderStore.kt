@@ -74,7 +74,7 @@ class DeadlineReminderStore @Inject constructor(
                 // deleted tasks, old deadlines/generations/revisions and consumed stages are pruned.
                 if (task.deadlineTimestamp > now || it.occurrence.id in owed) retained.add(it.occurrence.id)
             }
-            if (task.status !in DeadlineReminderPlanner.REMINDABLE_STATUSES) return@forEach
+            if (!DeadlineReminderPlanner.isRemindable(task)) return@forEach
             val eligible = if (task.deadlineTimestamp > now) groups else groups.filter { it.occurrence.id in owed }
             eligible.forEach { all[it.occurrence.id] = it }
             val blockedStages = groups.filter { it.occurrence.id in retained }
@@ -123,7 +123,7 @@ class DeadlineReminderStore @Inject constructor(
             val old = if (task.reminderGeneration == 0L)
                 legacy?.consumedStages(task.id, task.deadlineTimestamp).orEmpty() else emptySet()
             val consumed = normalizeLegacyFixed(task, settings, stages + old)
-            if (task.status in DeadlineReminderPlanner.REMINDABLE_STATUSES &&
+            if (DeadlineReminderPlanner.isRemindable(task) &&
                 !(task.isFlexibleWeekly && task.remainingCount == 0)) {
                 imports += (consumed - stages).map { receipt(task, it) }
             }
@@ -158,7 +158,7 @@ class DeadlineReminderStore @Inject constructor(
     /** Chỉ đọc để hỗ trợ callback cũ; broadcast mới dùng danh tính đã ghi trong nhật ký. */
     internal suspend fun previewOccurrence(taskId: String, now: Long): ReminderOccurrencePlan? = database.withTransaction {
         val task = notifications.getTaskById(taskId) ?: return@withTransaction null
-        if (task.status !in DeadlineReminderPlanner.REMINDABLE_STATUSES || task.deadlineTimestamp <= 0) return@withTransaction null
+        if (!DeadlineReminderPlanner.isRemindable(task) || task.deadlineTimestamp <= 0) return@withTransaction null
         val settings = preferences.reminderSettings.value
         if (task.deadlineTimestamp <= now) return@withTransaction ReminderOccurrencePlan(
             ReminderOccurrence(task.id, task.deadlineTimestamp, task.reminderGeneration, task.deadlineTimestamp, "overdue"),
@@ -182,7 +182,7 @@ class DeadlineReminderStore @Inject constructor(
         database.withTransaction {
             // Cùng transaction với việc đổi người nhận/rời nhóm/hủy việc.
             val task = notifications.getTaskById(taskId) ?: return@withTransaction null
-            if (task.status !in DeadlineReminderPlanner.REMINDABLE_STATUSES || task.deadlineTimestamp <= 0 ||
+            if (!DeadlineReminderPlanner.isRemindable(task) || task.deadlineTimestamp <= 0 ||
                 (task.isFlexibleWeekly && task.remainingCount == 0)) {
                 return@withTransaction null
             }
@@ -269,10 +269,10 @@ class DeadlineReminderStore @Inject constructor(
                 R.string.noti_flex_last_call_message, leadLabel, task.title, task.completedCount, task.targetCount
             )
             plan?.stage == ReminderStage.FLEX_FINAL_DAY -> res.getString(R.string.noti_flex_reminder_title) to res.getString(
-                R.string.noti_flex_final_day_message, task.title, task.remainingCount, task.completedCount, task.targetCount, deadline
+                R.string.noti_flex_final_day_message, task.title, task.unsubmittedCount, task.completedCount, task.targetCount, deadline
             )
             else -> res.getString(R.string.noti_flex_reminder_title) to res.getString(
-                R.string.noti_flex_early_message, task.title, task.completedCount, task.targetCount, task.remainingCount, deadline
+                R.string.noti_flex_early_message, task.title, task.completedCount, task.targetCount, task.unsubmittedCount, deadline
             )
         }
     }

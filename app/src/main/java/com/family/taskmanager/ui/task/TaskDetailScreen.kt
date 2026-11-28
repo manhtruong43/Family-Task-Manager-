@@ -79,6 +79,7 @@ import com.family.taskmanager.R
 import com.family.taskmanager.data.model.Task
 import com.family.taskmanager.data.model.TaskPriority
 import com.family.taskmanager.data.model.TaskStatus
+import com.family.taskmanager.data.model.SubmissionStatus
 import com.family.taskmanager.data.model.UserRole
 import com.family.taskmanager.data.repository.ProofImageStorage
 import com.family.taskmanager.data.repository.TaskActionResult
@@ -98,8 +99,10 @@ fun TaskDetailScreen(
     onEditClick: (String) -> Unit = {}
 ) {
     val tasks by viewModel.familyTasks.collectAsState()
-    val task = tasks.find { it.id == taskId }
     val currentUser by viewModel.currentUser.collectAsState()
+    val task = tasks.find { it.id == taskId && it.familyId == currentUser?.familyId }
+    val submissions by remember(taskId, viewModel) { viewModel.submissionsForTask(taskId) }
+        .collectAsState(initial = emptyList())
     val familyMembers by viewModel.familyMembers.collectAsState()
     LaunchedEffect(taskId) {
         viewModel.observeTaskReactions(taskId)
@@ -211,7 +214,14 @@ fun TaskDetailScreen(
                 }
                 val isOpenTask = task.status == TaskStatus.TODO ||
                         task.status == TaskStatus.IN_PROGRESS ||
-                        task.status == TaskStatus.REJECTED
+                        task.status == TaskStatus.REJECTED ||
+                        (task.isFlexibleWeekly && task.status == TaskStatus.PENDING_APPROVAL && task.unsubmittedCount > 0)
+                val today = java.time.Instant.ofEpochMilli(nowMillis).atZone(java.time.ZoneId.systemDefault())
+                    .toLocalDate().toEpochDay()
+                val submittedToday = task.isFlexibleWeekly && submissions.any {
+                    it.userId == currentUser?.id && it.workEpochDay == today &&
+                        it.status in setOf(SubmissionStatus.PENDING, SubmissionStatus.APPROVED)
+                }
 
                 Column(
                     modifier = Modifier
@@ -275,6 +285,9 @@ fun TaskDetailScreen(
                                 )
                             }
                             if (task.isFlexibleWeekly) {
+                                Text(stringResource(R.string.tk_flexible_daily_hint), color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                                Text(stringResource(R.string.tk_flex_pending_counts, task.pendingSubmissionCount, task.unsubmittedCount),
+                                    color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = if (task.remainingCount == 0) {
@@ -345,7 +358,20 @@ fun TaskDetailScreen(
                     Spacer(modifier = Modifier.height(20.dp))
 
                     // Hiển thị Danh sách Ảnh Minh Chứng đã Upload (Cho phép CLICK PHÓNG TO)
-                    val uploadedImages = task.getProofImageList()
+                    if (task.isFlexibleWeekly) {
+                        FlexibleSubmissionList(task, submissions, canReview,
+                            onApprove = { snapshot -> viewModel.approveTask(snapshot, showResult) },
+                            onReject = { snapshot -> viewModel.rejectTask(snapshot, showResult) },
+                            onViewPhotos = { images, index ->
+                                photoViewerImages = images
+                                photoViewerInitialIndex = index
+                            })
+                        if (canWork && submittedToday) {
+                            Text(stringResource(R.string.tk_flex_daily_submitted), color = Color.White)
+                            Spacer(Modifier.height(12.dp))
+                        }
+                    }
+                    val uploadedImages = if (task.isFlexibleWeekly) emptyList() else task.getProofImageList()
                     if (uploadedImages.isNotEmpty()) {
                         GlassCard(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp)) {
@@ -390,7 +416,7 @@ fun TaskDetailScreen(
                     }
 
                     // Admin duyệt việc khi có báo cáo
-                    if (canReview && task.status == TaskStatus.PENDING_APPROVAL) {
+                    if (!task.isFlexibleWeekly && canReview && task.status == TaskStatus.PENDING_APPROVAL) {
                         Text(stringResource(R.string.task_review_section), color = Color.White, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(12.dp))
 
@@ -551,7 +577,7 @@ fun TaskDetailScreen(
                     }
 
                     // KHU VỰC BÁO CÁO & UPLOAD NHIỀU ẢNH MINH CHỨNG - chỉ người được giao
-                    if (canWork && isOpenTask) {
+                    if (canWork && isOpenTask && !submittedToday) {
                         GlassCard(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
@@ -821,4 +847,6 @@ fun TaskActionResult.messageRes(): Int = when (this) {
     TaskActionResult.NOT_FOUND -> R.string.tk_result_not_found
     TaskActionResult.NO_PROOF -> R.string.tk_result_no_proof
     TaskActionResult.INVALID_INPUT -> R.string.tk_result_invalid_input
+    TaskActionResult.DAILY_LIMIT_REACHED -> R.string.tk_result_daily_limit
+    TaskActionResult.INSUFFICIENT_WORK_DAYS -> R.string.tk_result_not_enough_days
 }

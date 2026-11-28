@@ -239,4 +239,22 @@
     <string name="stat_previous_worker">Previous member</string>
     <string name="stat_departed_member">Left family</string>
     <string name="set_msg_reminder_save_failed">Could not save the reminder time. Please try again.</string>
+    <string name="tk_result_daily_limit">Today already counts as one completion for this task. You can complete the next round tomorrow.</string>
+    <string name="tk_flexible_daily_hint">Each person can earn at most 1 completion per day for this task. Rejected proof can be resubmitted.</string>
+    <string name="tk_flexible_repeat_weekly">Repeat automatically every week</string>
+    <string name="tk_flexible_repeat_hint">Each week creates a new personal goal for each selected person. Previous progress is preserved. If too few days remain in the first week, the schedule starts next week.</string>
+    <string name="tk_flexible_sunday_deadline">Monday–Sunday week · Due on Sunday</string>
+    <string name="rec_repeat_flexible">%1$d rounds/week · Due Sunday %2$s</string>
+    <string name="rec_err_configuration">Flexible schedules need 2–7 rounds and separate personal goals. A Sunday 00:00 deadline allows at most 6 rounds because Sunday has no usable time.</string>
+    <string name="rec_selected_people">Selected people: %1$s</string>
+    <string name="rec_selected_count">A task each (%1$d selected people)</string>
+    <string name="rec_noti_flexible_title">🔁 New weekly flexible goal</string>
+    <string name="rec_noti_flexible_message">%1$s · %2$d rounds · due %3$s · %4$s · +%5$d points/round</string>
+    <string name="rec_group_recipients">Multiple people</string>
+    <string name="rec_all_eligible">Automatically include all eligible members</string>
+    <string name="rec_departed_recipient">Left the family (%1$s)</string>
+    <string name="rec_select_at_least_one">Select at least one recipient or explicitly enable everyone.</string>
+    <string name="rec_missing_recipient">%1$s is no longer in the family. Choose a recipient before resuming.</string>
+    <string name="rec_recover_manager_hint">The schedule is paused because no eligible manager remains. Update recipients so a parent who is not a recipient can manage it, then explicitly resume.</string>
+    <string name="tk_result_not_enough_days">Not enough work dates remain. Each day counts at most once; choose a later deadline or fewer rounds.</string>
 </resources>

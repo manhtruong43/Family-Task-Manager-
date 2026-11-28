@@ -239,4 +239,22 @@
     <string name="stat_previous_worker">Thành viên trước</string>
     <string name="stat_departed_member">Đã rời nhóm</string>
     <string name="set_msg_reminder_save_failed">Không lưu được thời gian nhắc. Vui lòng thử lại.</string>
+    <string name="tk_result_daily_limit">Nhiệm vụ này đã được tính một lượt cho hôm nay. Bạn có thể làm lượt tiếp theo vào ngày mai.</string>
+    <string name="tk_flexible_daily_hint">Mỗi người chỉ được tính tối đa 1 lượt mỗi ngày cho nhiệm vụ này. Bài bị từ chối vẫn được nộp lại.</string>
+    <string name="tk_flexible_repeat_weekly">Tự lặp lại hằng tuần</string>
+    <string name="tk_flexible_repeat_hint">Mỗi tuần tạo mục tiêu mới riêng cho từng người đã chọn. Tiến độ tuần cũ được giữ nguyên. Nếu tuần đầu còn quá ít ngày, lịch bắt đầu từ tuần sau.</string>
+    <string name="tk_flexible_sunday_deadline">Tuần từ Thứ Hai đến Chủ Nhật · Hạn vào Chủ Nhật</string>
+    <string name="rec_repeat_flexible">%1$d lượt/tuần · Hạn Chủ Nhật %2$s</string>
+    <string name="rec_err_configuration">Lịch linh hoạt cần 2–7 lượt, giao riêng từng người. Nếu hạn là 00:00 Chủ Nhật thì tối đa 6 lượt vì Chủ Nhật chưa có thời gian để làm.</string>
+    <string name="rec_selected_people">Người đã chọn: %1$s</string>
+    <string name="rec_selected_count">Mỗi người một việc (%1$d người đã chọn)</string>
+    <string name="rec_noti_flexible_title">🔁 Mục tiêu linh hoạt tuần mới</string>
+    <string name="rec_noti_flexible_message">%1$s · %2$d lượt · hạn %3$s · %4$s · +%5$d điểm/lượt</string>
+    <string name="rec_group_recipients">Nhiều người</string>
+    <string name="rec_all_eligible">Tự áp dụng cho tất cả thành viên hợp lệ</string>
+    <string name="rec_departed_recipient">Đã rời nhóm (%1$s)</string>
+    <string name="rec_select_at_least_one">Chọn ít nhất một người nhận hoặc chủ động bật lựa chọn tất cả.</string>
+    <string name="rec_missing_recipient">%1$s không còn trong nhóm. Hãy chọn lại người nhận trước khi bật lịch.</string>
+    <string name="rec_recover_manager_hint">Lịch đã tạm dừng vì không còn người quản lý phù hợp. Sửa danh sách người nhận để có một Bố/Mẹ không nhận việc đứng ra quản lý; lịch chỉ chạy lại khi bạn bật lại.</string>
+    <string name="tk_result_not_enough_days">Không đủ ngày để làm các lượt còn lại. Mỗi ngày chỉ được tính một lượt; hãy chọn hạn muộn hơn hoặc giảm số lượt.</string>
 </resources>

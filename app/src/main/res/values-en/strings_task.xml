@@ -190,4 +190,9 @@
     <string name="tk_detail_reminder_lead">🔔 Remind before: %1$s</string>
     <string name="tk_btn_approve_round">Approve round %1$d/%2$d</string>
     <string name="tk_recurring_assign_hint">Recurring schedules support assigning 1 member or whole family (anyone / each member).</string>
+    <string name="tk_submission_date">Work date: %1$s · %2$s</string>
+    <string name="tk_submission_unknown_date">Unknown (legacy data)</string>
+    <string name="tk_submission_cancelled">Submission cancelled</string>
+    <string name="tk_flex_pending_counts">Awaiting review: %1$d · Still to submit: %2$d</string>
+    <string name="tk_flex_daily_submitted">You have submitted today’s round. You can submit the next round tomorrow without waiting for review.</string>
 </resources>
