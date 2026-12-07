@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +51,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -68,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -81,9 +85,12 @@ import com.family.taskmanager.ui.home.HomeViewModel
 import com.family.taskmanager.ui.notifications.hasNotificationPermission
 import com.family.taskmanager.ui.notifications.rememberNotificationPermissionRequester
 import com.family.taskmanager.ui.theme.AppLanguage
+import com.family.taskmanager.ui.theme.CollectWithLatestContext
 import com.family.taskmanager.ui.theme.GlassBox
 import com.family.taskmanager.ui.theme.GlassCard
 import com.family.taskmanager.ui.theme.GlassGradientBackground
+import com.family.taskmanager.ui.theme.screenContentWindowInsets
+import com.family.taskmanager.ui.theme.topAppBarWindowInsets
 
 private val AccentBlue = Color(0xFF38BDF8)
 private val AccentGold = Color(0xFFFBBF24)
@@ -143,11 +150,9 @@ fun SettingsScreen(
         if (!granted) Toast.makeText(context, permissionDeniedText, Toast.LENGTH_LONG).show()
     }
 
-    // Toast + sự kiện rời nhóm
-    LaunchedEffect(settingsViewModel) {
-        settingsViewModel.messages.collect { res ->
-            Toast.makeText(context, context.getString(res), Toast.LENGTH_SHORT).show()
-        }
+    // Toast + sự kiện rời nhóm (luôn dùng context mới nhất sau khi đổi ngôn ngữ ngay tại màn này)
+    CollectWithLatestContext(flow = settingsViewModel.messages) { latestContext, res ->
+        Toast.makeText(latestContext, latestContext.getString(res), Toast.LENGTH_SHORT).show()
     }
     LaunchedEffect(settingsViewModel) {
         settingsViewModel.leftFamily.collect { currentOnLogout() }
@@ -156,8 +161,10 @@ fun SettingsScreen(
     GlassGradientBackground {
         Scaffold(
             containerColor = Color.Transparent,
+            contentWindowInsets = screenContentWindowInsets(),
             topBar = {
                 TopAppBar(
+                    windowInsets = topAppBarWindowInsets(),
                     title = { Text(stringResource(R.string.set_title), color = Color.White, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
@@ -172,12 +179,18 @@ fun SettingsScreen(
                 )
             }
         ) { paddingValues ->
+            val layoutDirection = LocalLayoutDirection.current
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
+                    .padding(top = paddingValues.calculateTopPadding())
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(
+                        start = paddingValues.calculateStartPadding(layoutDirection) + 20.dp,
+                        end = paddingValues.calculateEndPadding(layoutDirection) + 20.dp,
+                        top = 8.dp,
+                        bottom = paddingValues.calculateBottomPadding() + 8.dp
+                    ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // ─────────── Hồ sơ cá nhân ───────────
@@ -422,7 +435,20 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = reminderLeadMinutes == minutes,
                                     onClick = { settingsViewModel.setReminderLeadMinutes(minutes) },
-                                    label = { Text(stringResource(label)) }
+                                    label = { Text(stringResource(label)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = Color.White.copy(alpha = 0.1f),
+                                        labelColor = Color.White.copy(alpha = 0.85f),
+                                        selectedContainerColor = AccentBlue.copy(alpha = 0.3f),
+                                        selectedLabelColor = Color.White
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = reminderLeadMinutes == minutes,
+                                        borderColor = Color.White.copy(alpha = 0.3f),
+                                        selectedBorderColor = AccentBlue,
+                                        selectedBorderWidth = 1.dp
+                                    )
                                 )
                             }
                         }

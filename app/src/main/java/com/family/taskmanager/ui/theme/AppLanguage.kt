@@ -5,7 +5,13 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.res.Resources
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalContext
 import com.family.taskmanager.data.service.ServiceLocale
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,4 +103,22 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/**
+ * Thu thập [flow] trong [LaunchedEffect] và luôn truyền `LocalContext.current` mới nhất vào
+ * [onEach] (tránh giữ context ngôn ngữ cũ sau khi đổi ngôn ngữ trực tiếp không tạo lại Activity).
+ */
+@Composable
+fun <T> CollectWithLatestContext(
+    flow: Flow<T>,
+    onEach: suspend (Context, T) -> Unit
+) {
+    val currentContext by rememberUpdatedState(LocalContext.current)
+    val currentOnEach by rememberUpdatedState(onEach)
+    LaunchedEffect(flow) {
+        flow.collect { value ->
+            currentOnEach(currentContext, value)
+        }
+    }
 }

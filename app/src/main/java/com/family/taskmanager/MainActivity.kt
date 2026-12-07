@@ -1,27 +1,35 @@
 package com.family.taskmanager
 
+import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.family.taskmanager.data.model.User
 import com.family.taskmanager.ui.auth.LoginScreen
 import com.family.taskmanager.ui.auth.LoginViewModel
 import com.family.taskmanager.ui.calendar.CalendarScreen
@@ -37,17 +45,26 @@ import com.family.taskmanager.ui.statistics.StatisticsScreen
 import com.family.taskmanager.ui.task.CreateEditTaskScreen
 import com.family.taskmanager.ui.task.TaskDetailScreen
 import com.family.taskmanager.ui.theme.FamilyTaskManagerTheme
+import com.family.taskmanager.ui.theme.findActivity
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
+        // Giữ gesture bar trong suốt nhưng bật scrim tương phản cho thanh điều hướng 3 nút (API 29+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = true
+        }
         setContent {
             FamilyTaskManagerTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                    color = Color(0xFF1E1B4B)
                 ) {
                     FamilyTaskManagerApp()
                 }
@@ -59,6 +76,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun FamilyTaskManagerApp() {
     val navController = rememberNavController()
+    // Điều phối tập trung màu icon thanh hệ thống theo metadata của Screen và độ sáng nền Material
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val systemBarAppearance = resolveSystemBarAppearance(
+        route = currentBackStackEntry?.destination?.route,
+        statusBarSurfaceLuminance = MaterialTheme.colorScheme.surface.luminance(),
+        navigationBarSurfaceLuminance = MaterialTheme.colorScheme.background.luminance()
+    )
+    SystemBarAppearanceEffect(appearance = systemBarAppearance)
+
     // Lưu userId qua rememberSaveable để không bị mất khi xoay màn hình (orientation change)
     var loggedInUserId by rememberSaveable { mutableStateOf<String?>(null) }
     
@@ -167,7 +193,9 @@ fun FamilyTaskManagerApp() {
 
         composable(Screen.Rewards.route) {
             val rewardsViewModel: RewardsViewModel = hiltViewModel()
-            currentUser?.let { rewardsViewModel.setCurrentUser(it) }
+            LaunchedEffect(rewardsViewModel, currentUser?.id) {
+                currentUser?.let { rewardsViewModel.setCurrentUser(it) }
+            }
 
             RewardsScreen(
                 viewModel = rewardsViewModel,
@@ -203,6 +231,50 @@ fun FamilyTaskManagerApp() {
                     }
                 }
             )
+        }
+    }
+}
+
+internal data class SystemBarAppearance(
+    val lightStatusBars: Boolean,
+    val lightNavigationBars: Boolean
+)
+
+internal fun resolveSystemBarAppearance(
+    route: String?,
+    statusBarSurfaceLuminance: Float,
+    navigationBarSurfaceLuminance: Float
+): SystemBarAppearance {
+    val usesMaterialSurface = Screen.fromRoute(route)?.usesMaterialSurface == true
+    return SystemBarAppearance(
+        lightStatusBars = usesMaterialSurface && statusBarSurfaceLuminance > 0.5f,
+        lightNavigationBars = usesMaterialSurface && navigationBarSurfaceLuminance > 0.5f
+    )
+}
+
+/**
+ * Dùng DisposableEffect theo khóa (view, appearance): chạy đồng bộ ngay lúc commit (không trễ
+ * frame như LaunchedEffect) và không chạy thừa khi các state không liên quan như currentUser thay đổi.
+ */
+@Composable
+internal fun SystemBarAppearanceEffect(appearance: SystemBarAppearance) {
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        DisposableEffect(view, appearance) {
+            view.context.findActivity()?.window?.let { window ->
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = appearance.lightStatusBars
+                controller.isAppearanceLightNavigationBars = appearance.lightNavigationBars
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = if (appearance.lightNavigationBars) {
+                        0xE6FFFFFF.toInt()
+                    } else {
+                        0x801B1B1B.toInt()
+                    }
+                }
+            }
+            onDispose { }
         }
     }
 }

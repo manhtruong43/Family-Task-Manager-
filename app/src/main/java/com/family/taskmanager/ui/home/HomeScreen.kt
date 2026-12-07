@@ -12,12 +12,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -64,9 +67,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -83,6 +88,9 @@ import com.family.taskmanager.ui.task.formatTaskShortDeadline
 import com.family.taskmanager.ui.theme.GlassBox
 import com.family.taskmanager.ui.theme.GlassCard
 import com.family.taskmanager.ui.theme.GlassGradientBackground
+import com.family.taskmanager.ui.theme.fabEndWindowInsets
+import com.family.taskmanager.ui.theme.navigationBarWindowInsets
+import com.family.taskmanager.ui.theme.screenContentWindowInsets
 import kotlinx.coroutines.delay
 
 private val AccentBlue = Color(0xFF38BDF8)
@@ -168,10 +176,12 @@ fun HomeScreen(
     GlassGradientBackground {
         Scaffold(
             containerColor = Color.Transparent,
+            contentWindowInsets = screenContentWindowInsets(),
             floatingActionButton = {
                 if (isAdmin) {
                     FloatingActionButton(
                         onClick = onCreateTaskClick,
+                        modifier = Modifier.windowInsetsPadding(fabEndWindowInsets()),
                         containerColor = PrimaryBlue,
                         contentColor = Color.White
                     ) {
@@ -188,13 +198,17 @@ fun HomeScreen(
                 )
             }
         ) { paddingValues ->
-            // Toàn bộ màn hình là MỘT LazyColumn: header, thành viên, quy tắc, tab và danh sách
-            // nhiệm vụ cuộn chung với nhau.
+            val layoutDirection = LocalLayoutDirection.current
+            val startPadding = paddingValues.calculateStartPadding(layoutDirection)
+            val endPadding = paddingValues.calculateEndPadding(layoutDirection)
+
+            // Toàn bộ màn hình là MỘT LazyColumn: giữ nền full-width ở chế độ ngang (stickyHeader,
+            // danh sách thành viên cuộn ngang) và để danh sách cuộn mượt sau HomeBottomBar bán trong suốt.
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues),
-                contentPadding = PaddingValues(bottom = 96.dp)
+                    .padding(top = paddingValues.calculateTopPadding()),
+                contentPadding = PaddingValues(bottom = paddingValues.calculateBottomPadding() + 96.dp)
             ) {
                 item(key = "header") {
                     GlassHeaderSection(
@@ -206,7 +220,8 @@ fun HomeScreen(
                         familyName = familyGroup?.name ?: defaultFamilyName,
                         inviteCode = familyGroup?.inviteCode ?: "",
                         points = currentUser?.points ?: 0,
-                        onInviteClick = { showInviteDialog = true }
+                        onInviteClick = { showInviteDialog = true },
+                        modifier = Modifier.padding(start = startPadding, end = endPadding)
                     )
                 }
 
@@ -218,13 +233,17 @@ fun HomeScreen(
                             selectedMemberFilter = if (selectedMemberFilter?.id == member.id) null else member
                         },
                         onMemberLongClick = { member -> selectedMemberDetail = member },
-                        onInviteClick = { showInviteDialog = true }
+                        onInviteClick = { showInviteDialog = true },
+                        startPadding = startPadding,
+                        endPadding = endPadding
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                 }
 
                 item(key = "rules") {
-                    GlassFamilyRulesSection()
+                    GlassFamilyRulesSection(
+                        modifier = Modifier.padding(start = startPadding, end = endPadding)
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                 }
 
@@ -232,7 +251,12 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(
+                                start = 16.dp + startPadding,
+                                end = 16.dp + endPadding,
+                                top = 4.dp,
+                                bottom = 4.dp
+                            ),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -268,27 +292,34 @@ fun HomeScreen(
                     }
                 }
 
-                // Tabs dính trên đầu khi cuộn xuống danh sách
+                // Tabs dính trên đầu khi cuộn xuống danh sách: nền phủ tràn ngang, nội dung tránh displayCutout
                 stickyHeader(key = "tabs") {
-                    TabRow(
-                        selectedTabIndex = selectedTab,
-                        containerColor = Color(0xFF0F172A).copy(alpha = 0.92f),
-                        contentColor = Color.White
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF0F172A).copy(alpha = 0.92f))
                     ) {
-                        tabTitles.forEachIndexed { index, title ->
-                            Tab(
-                                selected = selectedTab == index,
-                                onClick = { selectedTab = index },
-                                text = {
-                                    Text(
-                                        title,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (selectedTab == index) AccentBlue else Color.White.copy(alpha = 0.7f)
-                                    )
-                                }
-                            )
+                        TabRow(
+                            selectedTabIndex = selectedTab,
+                            containerColor = Color.Transparent,
+                            contentColor = Color.White,
+                            modifier = Modifier.padding(start = startPadding, end = endPadding)
+                        ) {
+                            tabTitles.forEachIndexed { index, title ->
+                                Tab(
+                                    selected = selectedTab == index,
+                                    onClick = { selectedTab = index },
+                                    text = {
+                                        Text(
+                                            title,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selectedTab == index) AccentBlue else Color.White.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -298,7 +329,12 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 48.dp),
+                                .padding(
+                                    start = 16.dp + startPadding,
+                                    end = 16.dp + endPadding,
+                                    top = 48.dp,
+                                    bottom = 48.dp
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -312,7 +348,12 @@ fun HomeScreen(
                 } else {
                     item(key = "list-top") { Spacer(modifier = Modifier.height(12.dp)) }
                     items(filteredTasks, key = { it.id }) { task ->
-                        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Column(
+                            modifier = Modifier.padding(
+                                start = 16.dp + startPadding,
+                                end = 16.dp + endPadding
+                            )
+                        ) {
                             GlassTaskItemCard(
                                 task = task,
                                 viewModel = viewModel,
@@ -339,7 +380,10 @@ private fun HomeBottomBar(
         unselectedIconColor = Color.White.copy(alpha = 0.6f),
         unselectedTextColor = Color.White.copy(alpha = 0.6f)
     )
-    NavigationBar(containerColor = Color(0xFF0F172A).copy(alpha = 0.85f)) {
+    NavigationBar(
+        containerColor = Color(0xFF0F172A).copy(alpha = 0.85f),
+        windowInsets = navigationBarWindowInsets()
+    ) {
         NavigationBarItem(
             selected = true,
             onClick = { },
@@ -384,12 +428,12 @@ private fun HomeBottomBar(
 }
 
 @Composable
-fun GlassFamilyRulesSection() {
+fun GlassFamilyRulesSection(modifier: Modifier = Modifier) {
     var isExpanded by remember { mutableStateOf(false) }
 
     GlassCard(
         onClick = { isExpanded = !isExpanded },
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 2.dp)
     ) {
@@ -446,15 +490,19 @@ fun GlassFamilyMembersSection(
     selectedFilter: User?,
     onMemberClick: (User) -> Unit,
     onMemberLongClick: (User) -> Unit,
-    onInviteClick: () -> Unit
+    onInviteClick: () -> Unit,
+    startPadding: Dp = 0.dp,
+    endPadding: Dp = 0.dp
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(vertical = 4.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp + startPadding, end = 16.dp + endPadding),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -473,7 +521,10 @@ fun GlassFamilyMembersSection(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(
+            contentPadding = PaddingValues(start = 16.dp + startPadding, end = 16.dp + endPadding),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             items(members, key = { it.id }) { member ->
                 val isSelected = selectedFilter?.id == member.id
 
@@ -671,13 +722,14 @@ fun GlassHeaderSection(
     familyName: String,
     inviteCode: String,
     points: Int,
-    onInviteClick: () -> Unit
+    onInviteClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
 
     GlassCard(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(16.dp)
     ) {

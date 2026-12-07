@@ -8,8 +8,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,7 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,8 +82,11 @@ import com.family.taskmanager.data.model.TaskPriority
 import com.family.taskmanager.data.model.TaskStatus
 import com.family.taskmanager.ui.home.HomeViewModel
 import com.family.taskmanager.ui.notifications.NotificationBell
+import com.family.taskmanager.ui.theme.CollectWithLatestContext
 import com.family.taskmanager.ui.theme.GlassCard
 import com.family.taskmanager.ui.theme.GlassGradientBackground
+import com.family.taskmanager.ui.theme.screenContentWindowInsets
+import com.family.taskmanager.ui.theme.topAppBarWindowInsets
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -117,7 +123,6 @@ fun CalendarScreen(
     val recurringBusy by recurringViewModel.isProcessing.collectAsState()
     val recurringSaveState by recurringViewModel.saveState.collectAsState()
     val locale: Locale = LocalConfiguration.current.locales[0]
-    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val isAdmin = currentUser?.role == UserRole.ADMIN
     var showSchedules by rememberSaveable { mutableStateOf(false) }
@@ -127,27 +132,25 @@ fun CalendarScreen(
         recurringViewModel.setFamily(currentUser?.familyId)
     }
 
-    // Kết quả thao tác lịch trình -> Snackbar
-    LaunchedEffect(recurringViewModel) {
-        recurringViewModel.results.collect { result ->
-            snackbarHostState.showSnackbar(
-                when (result) {
-                    RecurringResult.SAVED -> context.getString(R.string.rec_msg_saved)
-                    RecurringResult.ALREADY_CREATED -> context.getString(R.string.rec_recovered_title)
-                    RecurringResult.PERSISTENCE_ERROR -> context.getString(R.string.rec_err_storage)
-                    RecurringResult.DELETED -> context.getString(R.string.rec_msg_deleted)
-                    RecurringResult.PAUSED -> context.getString(R.string.rec_msg_paused)
-                    RecurringResult.RESUMED -> context.getString(R.string.rec_msg_resumed)
-                    RecurringResult.NOT_ALLOWED -> context.getString(R.string.rec_err_not_allowed)
-                    RecurringResult.INVALID_TITLE -> context.getString(R.string.rec_err_title)
-                    RecurringResult.INVALID_POINTS -> context.getString(R.string.rec_err_points, RecurringSchedule.MAX_POINTS)
-                    RecurringResult.NO_DAYS -> context.getString(R.string.rec_err_days)
-                    RecurringResult.NOT_FOUND -> context.getString(R.string.rec_err_general)
-                    RecurringResult.INVALID_ASSIGNEE -> context.getString(R.string.rec_err_assignee)
-                    RecurringResult.INVALID_CONFIGURATION -> context.getString(R.string.rec_err_configuration)
-                }
-            )
-        }
+    // Kết quả thao tác lịch trình -> Snackbar (luôn dùng context ngôn ngữ mới nhất)
+    CollectWithLatestContext(flow = recurringViewModel.results) { latestContext, result ->
+        snackbarHostState.showSnackbar(
+            when (result) {
+                RecurringResult.SAVED -> latestContext.getString(R.string.rec_msg_saved)
+                RecurringResult.ALREADY_CREATED -> latestContext.getString(R.string.rec_recovered_title)
+                RecurringResult.PERSISTENCE_ERROR -> latestContext.getString(R.string.rec_err_storage)
+                RecurringResult.DELETED -> latestContext.getString(R.string.rec_msg_deleted)
+                RecurringResult.PAUSED -> latestContext.getString(R.string.rec_msg_paused)
+                RecurringResult.RESUMED -> latestContext.getString(R.string.rec_msg_resumed)
+                RecurringResult.NOT_ALLOWED -> latestContext.getString(R.string.rec_err_not_allowed)
+                RecurringResult.INVALID_TITLE -> latestContext.getString(R.string.rec_err_title)
+                RecurringResult.INVALID_POINTS -> latestContext.getString(R.string.rec_err_points, RecurringSchedule.MAX_POINTS)
+                RecurringResult.NO_DAYS -> latestContext.getString(R.string.rec_err_days)
+                RecurringResult.NOT_FOUND -> latestContext.getString(R.string.rec_err_general)
+                RecurringResult.INVALID_ASSIGNEE -> latestContext.getString(R.string.rec_err_assignee)
+                RecurringResult.INVALID_CONFIGURATION -> latestContext.getString(R.string.rec_err_configuration)
+            }
+        )
     }
 
     // Tuần đang xem (offset so với tuần hiện tại) và ngày đang chọn - giữ nguyên khi xoay màn hình
@@ -223,9 +226,11 @@ fun CalendarScreen(
     GlassGradientBackground {
         Scaffold(
             containerColor = Color.Transparent,
+            contentWindowInsets = screenContentWindowInsets(),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
+                    windowInsets = topAppBarWindowInsets(),
                     title = {
                         Text(
                             stringResource(R.string.cal_title),
@@ -261,11 +266,16 @@ fun CalendarScreen(
                 )
             }
         ) { paddingValues ->
+            val layoutDirection = LocalLayoutDirection.current
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
-                    .padding(horizontal = 16.dp),
+                    .padding(top = paddingValues.calculateTopPadding()),
+                contentPadding = PaddingValues(
+                    start = paddingValues.calculateStartPadding(layoutDirection) + 16.dp,
+                    end = paddingValues.calculateEndPadding(layoutDirection) + 16.dp,
+                    bottom = paddingValues.calculateBottomPadding() + 16.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // ─── Header tháng/năm + điều hướng tuần + 7 ngày ───

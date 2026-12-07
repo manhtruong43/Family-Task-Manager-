@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -55,6 +55,8 @@ import com.family.taskmanager.data.model.User
 import com.family.taskmanager.data.model.UserRole
 import com.family.taskmanager.ui.theme.GlassCard
 import com.family.taskmanager.ui.theme.GlassGradientBackground
+import com.family.taskmanager.ui.theme.scrollableFormInsets
+import com.family.taskmanager.ui.theme.topSafeAreaWindowInsets
 
 enum class AuthTab {
     LOGIN,
@@ -108,9 +110,10 @@ fun LoginScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding()
+                .windowInsetsPadding(topSafeAreaWindowInsets())
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                .windowInsetsPadding(scrollableFormInsets())
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {

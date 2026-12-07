@@ -8,8 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,7 +50,6 @@ import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,10 +62,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.family.taskmanager.R
@@ -73,8 +76,11 @@ import com.family.taskmanager.data.model.RewardRedemption
 import com.family.taskmanager.data.model.UserRole
 import com.family.taskmanager.data.repository.RewardRepository
 import com.family.taskmanager.ui.notifications.NotificationBell
+import com.family.taskmanager.ui.theme.CollectWithLatestContext
 import com.family.taskmanager.ui.theme.GlassCard
 import com.family.taskmanager.ui.theme.GlassGradientBackground
+import com.family.taskmanager.ui.theme.screenContentWindowInsets
+import com.family.taskmanager.ui.theme.topAppBarWindowInsets
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -99,7 +105,6 @@ fun RewardsScreen(
 
     val isAdmin = currentUser?.role == UserRole.ADMIN
     val userPoints = currentUser?.points ?: 0
-    val context = LocalContext.current
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
@@ -110,19 +115,19 @@ fun RewardsScreen(
     var redeemingReward by remember { mutableStateOf<Reward?>(null) }
     var rejectingRedemption by remember { mutableStateOf<RewardRedemption?>(null) }
 
-    // Hiển thị Toast từ ViewModel
-    LaunchedEffect(viewModel) {
-        viewModel.messages.collect { msg ->
-            val text = context.getString(msg.resId, *msg.args.toTypedArray())
-            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-        }
+    // Hiển thị Toast từ ViewModel (luôn đọc chuỗi theo ngôn ngữ mới nhất)
+    CollectWithLatestContext(flow = viewModel.messages) { latestContext, msg ->
+        val text = latestContext.getString(msg.resId, *msg.args.toTypedArray())
+        Toast.makeText(latestContext, text, Toast.LENGTH_SHORT).show()
     }
 
     GlassGradientBackground {
         Scaffold(
             containerColor = Color.Transparent,
+            contentWindowInsets = screenContentWindowInsets(),
             topBar = {
                 TopAppBar(
+                    windowInsets = topAppBarWindowInsets(),
                     title = {
                         Text(
                             stringResource(R.string.rw_title),
@@ -144,10 +149,16 @@ fun RewardsScreen(
                 )
             }
         ) { paddingValues ->
+            val layoutDirection = LocalLayoutDirection.current
+            val bottomContentPadding = paddingValues.calculateBottomPadding()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
+                    .padding(
+                        top = paddingValues.calculateTopPadding(),
+                        start = paddingValues.calculateStartPadding(layoutDirection),
+                        end = paddingValues.calculateEndPadding(layoutDirection)
+                    )
             ) {
                 // ─── Thẻ tổng quan điểm / yêu cầu chờ duyệt ───
                 SummaryCard(
@@ -211,6 +222,7 @@ fun RewardsScreen(
                         isAdmin = isAdmin,
                         userPoints = userPoints,
                         isProcessing = isProcessing,
+                        bottomPadding = bottomContentPadding,
                         onAddClick = { showCreateDialog = true },
                         onEdit = { editingReward = it },
                         onDelete = { deletingReward = it },
@@ -221,6 +233,7 @@ fun RewardsScreen(
                         redemptions = redemptions,
                         isAdmin = isAdmin,
                         isProcessing = isProcessing,
+                        bottomPadding = bottomContentPadding,
                         onApprove = { viewModel.approveRedemption(it) },
                         onReject = { rejectingRedemption = it }
                     )
@@ -363,6 +376,7 @@ private fun RewardListTab(
     isAdmin: Boolean,
     userPoints: Int,
     isProcessing: Boolean,
+    bottomPadding: Dp,
     onAddClick: () -> Unit,
     onEdit: (Reward) -> Unit,
     onDelete: (Reward) -> Unit,
@@ -370,7 +384,7 @@ private fun RewardListTab(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (isAdmin) {
@@ -513,12 +527,13 @@ private fun RedemptionHistoryTab(
     redemptions: List<RewardRedemption>,
     isAdmin: Boolean,
     isProcessing: Boolean,
+    bottomPadding: Dp,
     onApprove: (RewardRedemption) -> Unit,
     onReject: (RewardRedemption) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (redemptions.isEmpty()) {

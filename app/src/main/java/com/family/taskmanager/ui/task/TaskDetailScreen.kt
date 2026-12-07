@@ -4,11 +4,15 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,9 +21,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -62,18 +68,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.rememberAsyncImagePainter
 import com.family.taskmanager.R
 import com.family.taskmanager.data.model.Task
@@ -88,6 +101,9 @@ import com.family.taskmanager.ui.home.HomeViewModel
 import com.family.taskmanager.ui.theme.GlassBox
 import com.family.taskmanager.ui.theme.GlassCard
 import com.family.taskmanager.ui.theme.GlassGradientBackground
+import com.family.taskmanager.ui.theme.screenContentWindowInsets
+import com.family.taskmanager.ui.theme.scrollableFormInsets
+import com.family.taskmanager.ui.theme.topAppBarWindowInsets
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -146,19 +162,29 @@ fun TaskDetailScreen(
         }
     }
 
-    if (photoViewerImages != null && photoViewerImages!!.isNotEmpty()) {
-        GlassPhotoViewerDialog(
-            imageUrls = photoViewerImages!!,
-            initialIndex = photoViewerInitialIndex,
-            onDismiss = { photoViewerImages = null }
-        )
-    }
+    val isPhotoViewerOpen = !photoViewerImages.isNullOrEmpty()
 
     GlassGradientBackground {
+        @OptIn(ExperimentalComposeUiApi::class)
+        val scaffoldAccessibilityModifier = if (isPhotoViewerOpen) {
+            Modifier
+                .clearAndSetSemantics {}
+                .focusProperties {
+                    canFocus = false
+                    enter = { FocusRequester.Cancel }
+                }
+                .focusGroup()
+        } else {
+            Modifier
+        }
+
         Scaffold(
+            modifier = scaffoldAccessibilityModifier,
             containerColor = Color.Transparent,
+            contentWindowInsets = screenContentWindowInsets(),
             topBar = {
                 TopAppBar(
+                    windowInsets = topAppBarWindowInsets(),
                     title = { Text(stringResource(R.string.task_detail_title), color = Color.White) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
@@ -226,9 +252,11 @@ fun TaskDetailScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(paddingValues)
-                        .padding(20.dp)
+                        .padding(top = paddingValues.calculateTopPadding())
+                        .imePadding()
                         .verticalScroll(rememberScrollState())
+                        .windowInsetsPadding(scrollableFormInsets())
+                        .padding(20.dp)
                 ) {
                     GlassCard(
                         modifier = Modifier.fillMaxWidth()
@@ -243,8 +271,10 @@ fun TaskDetailScreen(
                                     text = task.title,
                                     color = Color.White,
                                     fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 StatusBadge(status = task.status)
                             }
 
@@ -713,27 +743,56 @@ fun TaskDetailScreen(
                 }
             }
         }
+
+        // Lớp phủ xem ảnh toàn màn hình ngay trong cùng cửa sổ Activity -> edge-to-edge 100%
+        // không bị Compose DialogLayout ghi đè kích thước cửa sổ trên mọi API.
+        photoViewerImages?.takeIf { it.isNotEmpty() }?.let { images ->
+            GlassPhotoViewerOverlay(
+                imageUrls = images,
+                initialIndex = photoViewerInitialIndex,
+                onDismiss = { photoViewerImages = null }
+            )
+        }
     }
 }
 
-// Hộp thoại Phóng To Ảnh Đầy Màn Hình (Full-screen Photo Viewer)
+// Lớp phủ Phóng To Ảnh Đầy Màn Hình (Full-screen Photo Viewer)
 @Composable
-fun GlassPhotoViewerDialog(
+internal fun GlassPhotoViewerOverlay(
     imageUrls: List<String>,
     initialIndex: Int,
     onDismiss: () -> Unit
 ) {
-    var currentIndex by remember { mutableIntStateOf(initialIndex) }
+    var currentIndex by remember(imageUrls, initialIndex) {
+        mutableIntStateOf(initialIndex.coerceIn(0, imageUrls.lastIndex))
+    }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val overlayFocusRequester = remember { FocusRequester() }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    LaunchedEffect(Unit) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        overlayFocusRequester.requestFocus()
+    }
+
+    BackHandler(onBack = onDismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.9f))
+            .focusRequester(overlayFocusRequester)
+            .focusable()
+            // Chặn nhấn xuyên xuống nền nhưng không tự đóng khi chạm nhầm vào ảnh
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .semantics { isTraversalGroup = true }
+            .windowInsetsPadding(screenContentWindowInsets())
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.9f))
-        ) {
             // Nút Đóng ❌ góc trên bên phải
             IconButton(
                 onClick = onDismiss,
@@ -800,7 +859,6 @@ fun GlassPhotoViewerDialog(
                 }
             }
         }
-    }
 }
 
 @Composable

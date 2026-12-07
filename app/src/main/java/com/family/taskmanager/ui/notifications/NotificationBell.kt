@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.family.taskmanager.R
 import com.family.taskmanager.data.model.NotificationItem
+import com.family.taskmanager.ui.theme.DarkDialogSystemBarsEffect
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -111,6 +112,7 @@ fun NotificationBell(
             containerColor = Color(0xFF1E1B4B),
             contentColor = Color.White
         ) {
+            DarkDialogSystemBarsEffect()
             NotificationSheetContent(
                 notifications = notifications,
                 unreadCount = unreadCount,

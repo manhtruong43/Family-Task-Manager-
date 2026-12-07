@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -84,6 +86,9 @@ import com.family.taskmanager.data.repository.TaskRepository
 import com.family.taskmanager.ui.calendar.RecurringScheduleViewModel
 import com.family.taskmanager.ui.calendar.canManageRecurringDraft
 import com.family.taskmanager.ui.home.HomeViewModel
+import com.family.taskmanager.ui.theme.screenContentWindowInsets
+import com.family.taskmanager.ui.theme.scrollableFormInsets
+import com.family.taskmanager.ui.theme.topAppBarWindowInsets
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -322,8 +327,10 @@ fun CreateEditTaskScreen(
     }
 
     Scaffold(
+        contentWindowInsets = screenContentWindowInsets(),
         topBar = {
             TopAppBar(
+                windowInsets = topAppBarWindowInsets(),
                 title = {
                     Text(stringResource(when {
                         isEditing -> R.string.tk_edit_title
@@ -345,9 +352,11 @@ fun CreateEditTaskScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
-                .padding(20.dp)
+                .padding(top = paddingValues.calculateTopPadding())
+                .imePadding()
                 .verticalScroll(rememberScrollState())
+                .windowInsetsPadding(scrollableFormInsets())
+                .padding(20.dp)
         ) {
             if (isRecurringMode) {
                 when {
@@ -1050,7 +1059,7 @@ fun CreateEditTaskScreen(
 }
 
 /** Cách giao việc khi TẠO mới. */
-private enum class AssignMode { ONE, ANYONE, EACH }
+private enum class AssignMode { ANYONE, EACH }
 
 /** 1 dòng chọn cách giao việc: nút tròn + tên + giải thích ngắn. */
 @Composable

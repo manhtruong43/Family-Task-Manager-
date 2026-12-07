@@ -89,6 +89,7 @@ import com.family.taskmanager.data.model.User
 import com.family.taskmanager.data.repository.RecurringScheduleInput
 import com.family.taskmanager.data.repository.RecurringResult
 import com.family.taskmanager.data.repository.CreationRequestStatus
+import com.family.taskmanager.ui.theme.DarkDialogSystemBarsEffect
 import com.family.taskmanager.ui.theme.GlassCard
 
 import java.time.Instant
@@ -317,6 +318,7 @@ fun RecurringScheduleSheet(
         containerColor = SheetBackground,
         contentColor = Color.White
     ) {
+        DarkDialogSystemBarsEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

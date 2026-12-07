@@ -2,6 +2,7 @@ package com.family.taskmanager.ui.theme
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,7 +94,8 @@ fun GlassBox(
                         Color.White.copy(alpha = 0.05f)
                     )
                 )
-            ),
+            )
+            .border(1.dp, borderColor, shape),
         content = content
     )
 }
