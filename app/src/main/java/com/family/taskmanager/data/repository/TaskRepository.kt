@@ -81,9 +81,6 @@ class TaskRepository @Inject constructor(
     fun getSubmissionsByTask(taskId: String, familyId: String): Flow<List<TaskSubmission>> =
         database.taskSubmissionDao().observe(taskId, familyId)
 
-    fun getTasksByUser(userId: String): Flow<List<Task>> =
-        taskDao.getTasksByUser(userId)
-
     suspend fun getTaskById(taskId: String): Task? =
         taskDao.getTaskById(taskId)
 
@@ -123,7 +120,7 @@ class TaskRepository @Inject constructor(
         val res = ServiceLocale.localizedContext(context)
         var result = TaskActionResult.SUCCESS
         var pendingPush: PendingPush? = null
-        val inserted = database.withTransaction<Task?> {
+        database.withTransaction {
             val freshActor = userDao.getUserByIdSync(actor.id)
             if (!TaskPermissions.canCreate(freshActor) || task.familyId != freshActor!!.familyId) {
                 result = TaskActionResult.NOT_ALLOWED
@@ -202,7 +199,7 @@ class TaskRepository @Inject constructor(
         val res = ServiceLocale.localizedContext(context)
         var result = TaskActionResult.SUCCESS
         val pendingPushes = mutableListOf<PendingPush>()
-        val createdTasks = database.withTransaction<List<Task>?> {
+        database.withTransaction {
             val freshActor = userDao.getUserByIdSync(actor.id)
             if (!TaskPermissions.canCreate(freshActor) || template.familyId != freshActor!!.familyId) {
                 result = TaskActionResult.NOT_ALLOWED

@@ -15,9 +15,6 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE familyId = :familyId ORDER BY createdAt DESC")
     fun getTasksByFamily(familyId: String): Flow<List<Task>>
 
-    @Query("SELECT * FROM tasks WHERE assignedToUserId = :userId ORDER BY createdAt DESC")
-    fun getTasksByUser(userId: String): Flow<List<Task>>
-
     @Query("SELECT * FROM tasks WHERE id = :taskId")
     suspend fun getTaskById(taskId: String): Task?
 

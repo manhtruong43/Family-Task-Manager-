@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Clock
-import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import javax.inject.Inject
@@ -93,7 +92,6 @@ class RecurringScheduleRepository @Inject constructor(
     }
 
     private fun zone(): ZoneId = clock.zone
-    private fun today(): LocalDate = LocalDate.now(clock)
     private fun nowMillis(): Long = clock.millis()
 
     fun observeSchedules(familyId: String): Flow<List<RecurringSchedule>> =
