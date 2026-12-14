@@ -45,15 +45,15 @@ _Dự án nhóm môn Phát triển Ứng dụng Di động — Học viện Côn
 
 | # | Tính năng | Mô tả |
 |---|-----------|-------|
-| 1 | 👥 **Nhóm gia đình** | Tạo nhóm với mã mời 6 chữ số; Admin/Member phân quyền tự động |
-| 2 | 📋 **Phân chia công việc** | Tạo, giao việc, đặt độ ưu tiên (Cao/Trung/Thấp), điểm thưởng, hạn chót |
-| 3 | 🔄 **Theo dõi tiến độ** | 5 trạng thái: Chưa làm → Đang làm → Chờ duyệt → Hoàn thành / Từ chối |
-| 4 | 📸 **Xác nhận bằng ảnh** | Thành viên tải ảnh minh chứng; Admin xem và duyệt/từ chối |
-| 5 | 🔔 **Thông báo đẩy** | Push Notification khi giao việc, duyệt, từ chối, trao thưởng |
-| 6 | ⭐ **Hệ thống điểm thưởng** | Tích điểm tự động khi Admin duyệt; đổi phần thưởng cụ thể |
-| 7 | 📅 **Lịch kế hoạch** | Calendar tuần tương tác; xem nhiệm vụ theo từng ngày |
-| 8 | 📊 **Thống kê năng suất** | Donut Chart, Bar Chart, Bảng xếp hạng, % hoàn thành |
-| 9 | 🌐 **Đa ngôn ngữ** | Tiếng Việt (mặc định) + Tiếng Anh |
+| 1 | 👥 **Nhóm gia đình** | Tạo nhóm với mã mời 6 chữ số; Admin/Member phân quyền tự động, cô lập dữ liệu theo `familyId` |
+| 2 | 📋 **Phân chia công việc hợp nhất** | Tạo việc **Một lần**, **Lặp lại cố định** hoặc **Linh hoạt trong tuần (đủ N lần)** ngay tại Trang chủ; giao 1 người, cả nhà hoặc mỗi người 1 việc; chọn ngày/giờ hạn chót, ưu tiên, điểm thưởng |
+| 3 | 🔄 **Theo dõi tiến độ & Nộp theo ngày** | 5 trạng thái (`TODO` → `IN_PROGRESS` → `PENDING_APPROVAL` → `COMPLETED` / `REJECTED`); việc linh hoạt hỗ trợ nộp minh chứng độc lập từng ngày và duyệt từng lượt (`TaskSubmission`, `TaskApproval`) |
+| 4 | 📸 **Xác nhận bằng ảnh** | Nộp 1–6 ảnh minh chứng lưu bền vững trong bộ nhớ riêng (`ProofImageStorage`); phóng to toàn màn hình; tự dọn ảnh rác sau commit |
+| 5 | 🔔 **Nhắc nhở thông minh** | Push Notification khi giao việc, duyệt, từ chối, đổi thưởng; nhắc hạn chót linh hoạt **30 phút / 1 giờ / 2 giờ**, nhắc sớm đa mốc cho việc linh hoạt và tự khôi phục báo thức sau khởi động lại máy |
+| 6 | ⭐ **Hệ thống điểm thưởng** | Tích điểm nguyên tử trong Room Transaction khi Admin duyệt; đổi phần thưởng gia đình, chặn trừ điểm âm |
+| 7 | 📅 **Lịch kế hoạch & Lịch lặp** | Calendar tuần tương tác, xem dự kiến lịch lặp tương lai, khối việc linh hoạt trong tuần và quản lý lịch trình lặp ngày/tuần |
+| 8 | 📊 **Thống kê năng suất** | Donut Chart, Bar Chart, Bảng xếp hạng theo lịch sử duyệt (`TaskApproval`), bộ lọc tuần/tháng/tất cả |
+| 9 | 🌐 **Đa ngôn ngữ & Edge-to-Edge** | Tiếng Việt (mặc định) + Tiếng Anh đổi tức thì (đồng bộ cả Dialog & Notification); giao diện Glassmorphism tối ưu Edge-to-Edge |
 | 10 | 😍 **Phản ứng cảm xúc** | React emoji (👍❤️🎉😄👏) trên mỗi nhiệm vụ |
 
 ---
@@ -132,53 +132,68 @@ _Dự án nhóm môn Phát triển Ứng dụng Di động — Học viện Côn
 ```
 Hilt DI Container
 │
-├── AppDatabase ──────────────────────────────────────────┐
-│   ├── UserDao                                           │
-│   ├── TaskDao                                           │
-│   ├── FamilyDao                                         │
-│   ├── RewardDao                                         │
-│   ├── NotificationDao                                   │
-│   └── TaskReactionDao                                   │
-│                                                         │
-├── PushNotificationService                               │
-│                                                         │
-├── Repositories                                          │
-│   ├── UserRepository(UserDao)                           │
-│   ├── FamilyRepository(FamilyDao, UserDao,              │
-│   │                    RewardRepository)                │
-│   ├── TaskRepository(TaskDao, UserDao, NotifDao,        │
-│   │                  TaskReactionDao, PushNotifService) │
-│   └── RewardRepository(RewardDao, UserDao, NotifDao,   │
-│                         PushNotifService)               │
+├── AppDatabase (v13, Room Migrations v4→v13) ────────────────┐
+│   ├── UserDao                ├── NotificationDao            │
+│   ├── FamilyDao              ├── DeadlineReminderDao        │
+│   ├── TaskDao                ├── TaskApprovalDao            │
+│   ├── TaskSubmissionDao      ├── TaskReactionDao            │
+│   └── RewardDao              └── RecurringScheduleDao       │
+│                                                             │
+├── Services & Storage                                        │
+│   ├── PushNotificationService + NotificationPreferences     │
+│   ├── DeadlineReminderScheduler + DeadlineReminderStore     │
+│   ├── EmailVerificationService (OTP)                        │
+│   └── ProofImageStorage (filesDir/proof_images)             │
+│                                                             │
+├── Repositories                                              │
+│   ├── UserRepository(UserDao)                               │
+│   ├── FamilyRepository(FamilyDao, UserDao, RewardRepo)      │
+│   ├── TaskRepository(DB, TaskDao, UserDao, NotifDao, ...)   │
+│   ├── RecurringScheduleRepository(DB, NotifRepo)            │
+│   ├── NotificationRepository(NotifDao, PushNotifService)    │
+│   └── RewardRepository(RewardDao, UserDao, NotifDao, ...)   │
 │
 └── ViewModels
-    ├── LoginViewModel(UserRepository)
+    ├── LoginViewModel(UserRepository, EmailVerification)
     ├── FamilyViewModel(FamilyRepository)
-    ├── HomeViewModel(TaskRepo, UserRepo, FamilyRepo)
-    └── RewardsViewModel(RewardRepository)
+    ├── HomeViewModel(TaskRepo, UserRepo, FamilyRepo, ProofStorage)
+    ├── RecurringScheduleViewModel(RecurringScheduleRepository)
+    ├── RewardsViewModel(RewardRepository)
+    └── SettingsViewModel(UserRepo, FamilyRepo, NotifPrefs)
 ```
 
 ---
 
-## 🗄 Thiết kế Cơ sở dữ liệu
+## 🗄 Thiết kế Cơ sở dữ liệu (Room SQLite — Version 13)
+
+Cơ sở dữ liệu gồm **12 bảng (Entities)**, **10 DAO** và chuỗi **Room Migrations `v4 ➔ v13`** (`AppMigrations.kt`, xuất schema JSON tại `app/schemas/`) để nâng cấp ứng dụng không mất dữ liệu cũ:
 
 ```sql
-users (id, name, email, avatarUrl, role, familyId, points, isEmailVerified)
+users (id, name, email, avatarUrl, role, familyId, points, isEmailVerified, relationLabel)
   │
   ├──► family_groups (id, name, inviteCode, adminId, createdAt)
   │
   ├──► tasks (id, title, description, familyId, assignedToUserId,
   │           assignedToUserName, createdByUserId, priority, status,
-  │           points, deadlineTimestamp, proofImageUrl, proofNote, createdAt)
+  │           points, deadlineTimestamp, proofImageUrl, proofNote, createdAt,
+  │           openToAll, submissionRevision, taskMode, targetCount,
+  │           completedCount, reminderLeadMinutes, assignmentGeneration)
+  │      ├──► task_submissions (id, taskId, workDateEpochDay, workerId, ...)
+  │      ├──► task_approvals (id, taskId, familyId, workerId, pointsAwarded, approvedAt, ...)
+  │      ├──► task_reactions (id, taskId, userId, userName, emoji, timestamp)
+  │      └──► deadline_reminder_receipts (taskId, deadline, stageKey, firedAt, ...)
+  │
+  ├──► recurring_schedules (id, familyId, title, assignedToUserId, priority, points,
+  │                         repeatType, daysOfWeekMask, dueMinuteOfDay, isActive,
+  │                         assignmentMode, reminderLeadMinutes, targetCount, recipientIds, ...)
+  │      └──► recurring_creation_requests (requestId, actorId, familyId, scheduleId)
   │
   ├──► rewards (id, title, description, familyId, pointsRequired, iconName)
   │
   ├──► reward_redemptions (id, rewardId, rewardTitle, userId, userName,
   │                        familyId, pointsUsed, status, timestamp)
   │
-  ├──► notifications (id, userId, title, message, timestamp, isRead)
-  │
-  └──► task_reactions (id, taskId, userId, userName, emoji, timestamp)
+  └──► notifications (id, userId, title, message, timestamp, isRead)
 ```
 
 #### Enums
@@ -187,7 +202,10 @@ users (id, name, email, avatarUrl, role, familyId, points, isEmailVerified)
 |------|---------|
 | `UserRole` | `ADMIN`, `MEMBER` |
 | `TaskStatus` | `TODO`, `IN_PROGRESS`, `PENDING_APPROVAL`, `COMPLETED`, `REJECTED` |
+| `TaskMode` | `FIXED`, `FLEXIBLE_WEEKLY` |
 | `TaskPriority` | `LOW`, `MEDIUM`, `HIGH` |
+| `RepeatType` | `DAILY`, `WEEKLY` |
+| `RecurringAssignmentMode` | `SHARED`, `EACH_MEMBER` |
 | `RedemptionStatus` | `PENDING`, `APPROVED`, `REJECTED` |
 
 ---
@@ -206,8 +224,9 @@ users (id, name, email, avatarUrl, role, familyId, points, isEmailVerified)
 | **Coroutines + Flow** | 1.9.0 | Lập trình bất đồng bộ & reactive |
 | **Coil** | 2.7.0 | Tải và hiển thị hình ảnh |
 | **Canvas API** | Compose | Vẽ biểu đồ tùy chỉnh (Donut Chart, Bar Chart) |
-| **NotificationManager** | Android | Push Notification local |
-| **Glassmorphism UI** | Custom | Thiết kế giao diện Glassmorphism |
+| **NotificationManager & AlarmManager** | Android | Push Notification local & báo thức nhắc hạn chót |
+| **Robolectric + JUnit 4** | 4.16.1 / 4.13.2 | Kiểm thử tự động JVM & Room Migration |
+| **Glassmorphism UI** | Custom | Thiết kế giao diện Glassmorphism + Edge-to-Edge Insets |
 
 ### Tại sao chọn những công nghệ này?
 
@@ -222,22 +241,22 @@ users (id, name, email, avatarUrl, role, familyId, points, isEmailVerified)
 
 ### Yêu cầu
 
-- Android Studio **Hedgehog** (2023.1.1) hoặc mới hơn
-- JDK **17**
+- Android Studio **Ladybug / Meerkat** hoặc mới hơn
+- JDK **21** (JetBrains Runtime đi kèm Android Studio)
 - Android SDK API Level **26+** (Android 8.0+)
-- Gradle **8.8.0**
+- AGP **8.13.2** · Gradle **8.14.6**
 
 ### Bước 1: Clone dự án
 
 ```bash
-git clone https://github.com/<username>/family-task-manager.git
-cd family-task-manager
+git clone https://github.com/manhtruong43/Family-Task-Manager-.git
+cd Family-Task-Manager-
 ```
 
 ### Bước 2: Mở bằng Android Studio
 
 ```
-File → Open → Chọn thư mục "family management"
+File → Open → Chọn thư mục dự án "Family-Task-Manager-"
 ```
 
 ### Bước 3: Sync Gradle
@@ -268,82 +287,65 @@ Run → Run 'app'  (hoặc Shift+F10)
 ```
 app/src/main/java/com/family/taskmanager/
 │
-├── FamilyTaskApplication.kt       # @HiltAndroidApp - khởi tạo Hilt
-├── MainActivity.kt                # NavHost, điều hướng toàn cục
+├── FamilyTaskApplication.kt       # @HiltAndroidApp - khởi tạo Hilt, scheduler
+├── MainActivity.kt                # NavHost, điều hướng toàn cục & Edge-to-Edge
 │
 ├── data/
-│   ├── local/                     # DAO (Data Access Objects)
-│   │   ├── AppDatabase.kt         # Room Database definition
-│   │   ├── UserDao.kt
-│   │   ├── TaskDao.kt
-│   │   ├── FamilyDao.kt
-│   │   ├── RewardDao.kt
-│   │   ├── NotificationDao.kt
-│   │   └── TaskReactionDao.kt
+│   ├── local/                     # Room DB v13, Migrations & 10 DAO
+│   │   ├── AppDatabase.kt         # Room Database v13 (12 Entities, 10 DAOs)
+│   │   ├── AppMigrations.kt       # Chuỗi Migration v4 → v13 bảo toàn dữ liệu
+│   │   ├── UserDao.kt / FamilyDao.kt / TaskDao.kt
+│   │   ├── TaskApprovalDao.kt / TaskSubmissionDao.kt / TaskReactionDao.kt
+│   │   ├── RecurringScheduleDao.kt / RewardDao.kt
+│   │   └── NotificationDao.kt / DeadlineReminderDao.kt
 │   │
-│   ├── model/                     # Entities & Enums
-│   │   ├── User.kt                # UserRole enum
-│   │   ├── Task.kt                # TaskStatus, TaskPriority enums
-│   │   ├── FamilyGroup.kt
-│   │   ├── Reward.kt              # Reward + RewardRedemption
-│   │   ├── NotificationItem.kt
-│   │   └── TaskReaction.kt
+│   ├── model/                     # 12 Entities & Enums
+│   │   ├── User.kt                # UserRole, relationLabel, displayRoleRes
+│   │   ├── Task.kt                # TaskStatus, TaskPriority, TaskMode
+│   │   ├── TaskApproval.kt / TaskSubmission.kt / FlexibleWorkDates.kt
+│   │   ├── RecurringSchedule.kt / RecurringCreationRequest.kt
+│   │   ├── FamilyGroup.kt / Reward.kt / NotificationItem.kt
+│   │   ├── TaskReaction.kt / DeadlineReminderReceipt.kt
 │   │
-│   ├── repository/                # Business Logic Layer
-│   │   ├── UserRepository.kt
-│   │   ├── FamilyRepository.kt    # Tạo/Tham gia gia đình, init rewards
-│   │   ├── TaskRepository.kt      # CRUD task, duyệt, từ chối, push notif
-│   │   └── RewardRepository.kt    # Đổi thưởng, duyệt thưởng
+│   ├── repository/                # Business Logic Layer (Room Transactions)
+│   │   ├── UserRepository.kt / FamilyRepository.kt
+│   │   ├── TaskRepository.kt      # CRUD, duyệt 1/nhiều lượt, nộp theo ngày, push
+│   │   ├── TaskPermissions.kt     # RBAC 2 lớp, chống tự duyệt & kẹt Admin
+│   │   ├── ProofImageStorage.kt   # Lưu ảnh minh chứng nội bộ & dọn rác
+│   │   ├── RecurringScheduleRepository.kt
+│   │   ├── NotificationRepository.kt / RewardRepository.kt
 │   │
-│   └── service/
-│       ├── PushNotificationService.kt   # Push notification local
-│       └── EmailVerificationService.kt  # OTP simulation
+│   └── service/                   # Android System Services & Scheduler
+│       ├── PushNotificationService.kt / NotificationPreferences.kt
+│       ├── DeadlineReminderScheduler.kt / DeadlineReminderPlan.kt
+│       ├── DeadlineReminderStore.kt / ReminderAlarmJournal.kt
+│       ├── DeadlineReminderReceiver.kt / BootReceiver.kt
+│       ├── ServiceLocale.kt / EmailVerificationService.kt
 │
 ├── di/
-│   └── DatabaseModule.kt          # Hilt Module: cung cấp DB, DAO, Services
+│   └── DatabaseModule.kt          # Hilt Module: DB v13 + Migrations, DAO, Services
 │
 └── ui/
-    ├── auth/
-    │   ├── LoginScreen.kt         # Đăng ký/Đăng nhập + chọn avatar + role
-    │   └── LoginViewModel.kt
-    │
-    ├── family/
-    │   ├── FamilySetupScreen.kt   # Tạo nhóm hoặc tham gia bằng mã mời
-    │   └── FamilyViewModel.kt
-    │
-    ├── home/
-    │   ├── HomeScreen.kt          # Màn hình chính: tab, filter, task list
-    │   └── HomeViewModel.kt       # Xử lý CRUD task, approve/reject
-    │
+    ├── auth/                      # LoginScreen.kt, LoginViewModel.kt
+    ├── family/                    # FamilySetupScreen.kt, FamilyViewModel.kt
+    ├── home/                      # HomeScreen.kt, HomeViewModel.kt, FamilyApprovalState.kt
     ├── task/
-    │   ├── CreateEditTaskScreen.kt # Tạo nhiệm vụ: giao cho ai, ưu tiên, điểm
-    │   └── TaskDetailScreen.kt    # Chi tiết: cập nhật trạng thái, ảnh minh chứng
-    │
-    ├── rewards/
-    │   ├── RewardsScreen.kt       # Danh sách phần thưởng, đổi thưởng, duyệt
-    │   └── RewardsViewModel.kt
-    │
-    ├── calendar/
-    │   └── CalendarScreen.kt      # Lịch tuần tương tác, filter task theo ngày
-    │
-    ├── statistics/
-    │   └── StatisticsScreen.kt    # Donut Chart, Bar Chart, Bảng xếp hạng
-    │
-    ├── settings/
-    │   └── SettingsScreen.kt      # Hồ sơ, đổi avatar, mã mời, ngôn ngữ, logout
-    │
-    ├── navigation/
-    │   └── Screen.kt              # Định nghĩa routes điều hướng
-    │
-    └── theme/
-        ├── Color.kt               # Palette màu
-        ├── Glassmorphism.kt       # GlassCard, GlassBox, GlassGradientBackground
-        ├── Theme.kt               # MaterialTheme (dark/light/dynamic)
-        └── Type.kt                # Typography
+    │   ├── CreateEditTaskScreen.kt    # Hợp nhất 3 chế độ: Một lần / Lặp lại / Linh hoạt tuần
+    │   ├── TaskDetailScreen.kt        # Vòng đời 5 trạng thái, nộp ảnh, duyệt từng lượt
+    │   ├── FlexibleSubmissionList.kt  # Danh sách lượt nộp theo ngày của việc linh hoạt
+    │   ├── TaskDeadlineSupport.kt     # Chọn ngày/giờ hạn chót & bảo toàn giây gốc
+    │   └── UnifiedRecurringDraft.kt / UnifiedRecurringSaveSession.kt
+    ├── rewards/                   # RewardsScreen.kt, RewardsViewModel.kt
+    ├── calendar/                  # CalendarScreen.kt, RecurringScheduleSheet.kt, RecurringScheduleViewModel.kt
+    ├── notifications/             # NotificationBell.kt
+    ├── statistics/                # StatisticsScreen.kt, StatisticsData.kt, RollingStatisticsTime.kt
+    ├── settings/                  # SettingsScreen.kt, SettingsViewModel.kt
+    ├── navigation/                # Screen.kt (hỗ trợ route create_task?mode=...)
+    └── theme/                     # AppLanguage.kt, WindowInsets.kt, Glassmorphism.kt, Color.kt, Theme.kt, Type.kt
 
 app/src/main/res/
-├── values/strings.xml             # Chuỗi tiếng Việt
-└── values-en/strings.xml          # Chuỗi tiếng Anh
+├── values/      (strings.xml, strings_task.xml, strings_services.xml, themes.xml)
+└── values-en/   (strings.xml, strings_task.xml, strings_services.xml)
 ```
 
 ---
@@ -375,11 +377,11 @@ app/src/main/res/
 
 | # | Chức năng chi tiết | Mô tả nghiệp vụ | Màn hình (UI) | File mã nguồn chính |
 |---|-------------------|-----------------|---------------|---------------------|
-| **1** | **Xác thực & Phân quyền tài khoản** | Đăng ký, đăng nhập tài khoản, chọn vai trò (`ADMIN` - Quản lý / `MEMBER` - Thành viên), chọn Avatar emoji nhận diện, xác thực OTP email mô phỏng. | `LoginScreen` | `LoginViewModel.kt`<br>`UserRepository.kt`<br>`UserDao.kt`<br>`User.kt` |
-| **2** | **Phân chia & Giao việc nhà** | Tạo mới công việc, phân công trực tiếp cho thành viên trong nhà hoặc gán chung, thiết lập mức độ ưu tiên (Cao/Trung/Thấp), hạn chót và điểm thưởng. | `CreateEditTaskScreen` | `HomeViewModel.kt`<br>`Task.kt`<br>`TaskPriority.kt` |
-| **3** | **Vòng đời & Theo dõi tiến độ** | Quản lý 5 trạng thái công việc (`TODO` ➔ `IN_PROGRESS` ➔ `PENDING_APPROVAL` ➔ `COMPLETED` / `REJECTED`), tải ảnh minh chứng thực tế, Admin phê duyệt/từ chối kèm lý do, thả biểu cảm emoji. | `HomeScreen`<br>`TaskDetailScreen` | `TaskRepository.kt`<br>`TaskDao.kt`<br>`TaskReactionDao.kt`<br>`TaskReaction.kt` |
+| **1** | **Xác thực & Phân quyền tài khoản** | Đăng ký, đăng nhập tài khoản, chọn vai trò (`ADMIN` - Bố/Mẹ tách riêng `relationLabel` khỏi avatar / `MEMBER` - Con), chọn Avatar emoji, xác thực OTP email mô phỏng. | `LoginScreen` | `LoginViewModel.kt`<br>`UserRepository.kt`<br>`UserDao.kt`<br>`User.kt` |
+| **2** | **Phân chia & Giao việc nhà hợp nhất** | Tạo việc **Một lần**, **Lặp lại cố định** hoặc **Linh hoạt trong tuần (đủ N lần)** ngay tại Trang chủ; giao 1 người / cả nhà / mỗi người 1 việc; chọn ngày/giờ hạn chót, ưu tiên, điểm thưởng. | `CreateEditTaskScreen` | `HomeViewModel.kt`<br>`Task.kt`, `TaskDeadlineSupport.kt`<br>`UnifiedRecurringDraft.kt` |
+| **3** | **Vòng đời, Duyệt ảnh & Nộp từng ngày** | 5 trạng thái (`TODO` ➔ `IN_PROGRESS` ➔ `PENDING_APPROVAL` ➔ `COMPLETED` / `REJECTED`), lưu ảnh nội bộ (`ProofImageStorage`), chống duyệt nhầm `submissionRevision`, nộp từng ngày (`TaskSubmission`) & lịch sử duyệt (`TaskApproval`), thả emoji. | `HomeScreen`<br>`TaskDetailScreen` | `TaskRepository.kt`, `TaskPermissions.kt`<br>`TaskDao.kt`, `TaskSubmissionDao.kt`<br>`TaskApprovalDao.kt`, `TaskReactionDao.kt` |
 
-* **Bảo vệ dữ liệu cá nhân & Quyền riêng tư:** Áp dụng Role-based Access Control (RBAC) nghiêm ngặt; chỉ tài khoản `ADMIN` mới có quyền giao việc và duyệt/từ chối công việc; `MEMBER` chỉ có quyền cập nhật trạng thái việc của chính mình và tải ảnh minh chứng.
+* **Bảo vệ dữ liệu cá nhân & Quyền riêng tư:** Áp dụng RBAC 2 lớp + kiểm tra `freshActor` trong `database.withTransaction`; cấm Admin tự giao, tự sửa, tự hủy hoặc tự duyệt việc của chính mình; chặn Admin cuối cùng tự nhận việc chung hoặc rời nhóm khi còn việc dở (`ADMIN_MUST_STAY`).
 
 ---
 
@@ -395,9 +397,9 @@ app/src/main/res/
 
 | # | Chức năng chi tiết | Mô tả nghiệp vụ | Màn hình (UI) | File mã nguồn chính |
 |---|-------------------|-----------------|---------------|---------------------|
-| **4** | **Lập kế hoạch theo tuần/ngày** | Màn hình tương tác Calendar tuần linh hoạt, đánh dấu chấm (dots indicator) trực quan ngày có công việc, lọc và hiển thị danh sách nhiệm vụ cần làm theo từng ngày được chọn. | `CalendarScreen` | `CalendarScreen.kt`<br>`TaskRepository.kt` |
-| **5** | **Hệ thống nhắc nhở thông minh** | Tự động bắn Push Notification khi có việc mới được giao, cảnh báo hạn chót sắp đến, thông báo kết quả duyệt/từ chối công việc và thông báo kết quả đổi quà. | Hệ thống Notification Bar | `PushNotificationService.kt`<br>`NotificationDao.kt`<br>`NotificationItem.kt` |
-| **6** | **Tích điểm & Hệ sinh thái phần thưởng** | Cộng điểm tự động khi công việc được duyệt, khởi tạo kho phần thưởng gia đình mẫu, thành viên gửi yêu cầu đổi quà bằng điểm tích lũy, Admin xem xét và phê duyệt đổi quà. | `RewardsScreen` | `RewardsViewModel.kt`<br>`RewardRepository.kt`<br>`RewardDao.kt`<br>`Reward.kt` |
+| **4** | **Lập kế hoạch & Lịch trình lặp lại** | Calendar tuần tương tác, dot indicator, dự kiến lịch lặp tương lai, khối việc linh hoạt trong tuần, tạo/sửa/bật-tắt lịch lặp ngày & tuần (kể cả việc linh hoạt lặp theo tuần) với biên nhận chống tạo trùng khi kill process. | `CalendarScreen`<br>`RecurringScheduleSheet` | `CalendarScreen.kt`<br>`RecurringScheduleRepository.kt`<br>`RecurringScheduleViewModel.kt` |
+| **5** | **Hệ thống nhắc nhở thông minh** | Push Notification giao việc/duyệt/đổi quà; nhắc hạn linh hoạt **30 phút / 1 giờ / 2 giờ**, nhắc sớm đa mốc cho việc linh hoạt, gộp mốc trễ & khôi phục báo thức bền vững qua `BootReceiver`. | Hệ thống Notification Bar<br>`NotificationBell` | `DeadlineReminderScheduler.kt`<br>`DeadlineReminderStore.kt`<br>`PushNotificationService.kt`, `NotificationDao.kt` |
+| **6** | **Tích điểm & Hệ sinh thái phần thưởng** | Cộng điểm nguyên tử khi duyệt việc, khởi tạo kho phần thưởng gia đình, thành viên gửi yêu cầu đổi quà bằng điểm tích lũy, Admin phê duyệt/từ chối hoàn điểm. | `RewardsScreen` | `RewardsViewModel.kt`<br>`RewardRepository.kt`<br>`RewardDao.kt`, `Reward.kt` |
 
 * **Bảo vệ dữ liệu cá nhân & Quyền riêng tư:** Kiểm soát ràng buộc toàn vẹn dữ liệu điểm số (Validation không để điểm âm); bảo vệ quyền riêng tư nội dung thông báo; chỉ thành viên sở hữu mới thấy tiến trình đổi quà cá nhân.
 
@@ -415,9 +417,9 @@ app/src/main/res/
 
 | # | Chức năng chi tiết | Mô tả nghiệp vụ | Màn hình (UI) | File mã nguồn chính |
 |---|-------------------|-----------------|---------------|---------------------|
-| **7** | **Thiết lập & Quản lý nhóm gia đình** | Tạo nhóm gia đình mới sinh mã mời 6 chữ số ngẫu nhiên, cơ chế tham gia gia đình qua mã mời, hiển thị danh sách thành viên kèm avatar và vai trò. | `FamilySetupScreen` | `FamilyViewModel.kt`<br>`FamilyRepository.kt`<br>`FamilyDao.kt`<br>`FamilyGroup.kt` |
-| **8** | **Thống kê năng suất & Báo cáo** | Trực quan hóa dữ liệu bằng biểu đồ Donut Chart (tỷ lệ hoàn thành công việc), biểu đồ cột Bar Chart (điểm số từng thành viên), bảng xếp hạng gia đình (Leaderboard). | `StatisticsScreen` | `StatisticsScreen.kt`<br>`HomeViewModel.kt` |
-| **9** | **Đa ngôn ngữ & Hệ thống UI/UX** | Hỗ trợ song ngữ Tiếng Việt & Tiếng Anh (chuyển đổi tức thì không cần khởi động lại app), cài đặt thông tin cá nhân, sao chép mã mời, hệ thống theme Glassmorphism. | `SettingsScreen`<br>`Theme` & Components | `strings.xml` (vi)<br>`strings.xml` (en)<br>`Glassmorphism.kt`<br>`Color.kt`<br>`Theme.kt` |
+| **7** | **Thiết lập & Quản lý nhóm gia đình** | Tạo nhóm gia đình mới sinh mã mời 6 chữ số ngẫu nhiên, tham gia bằng mã mời, hỗ trợ cả Bố/Mẹ cùng quản lý nhóm, bảo vệ rời nhóm an toàn (`ADMIN_MUST_STAY`). | `FamilySetupScreen` | `FamilyViewModel.kt`<br>`FamilyRepository.kt`<br>`FamilyDao.kt`, `FamilyGroup.kt` |
+| **8** | **Thống kê năng suất & Báo cáo** | Biểu đồ Donut Chart (tỷ lệ hoàn thành), Bar Chart (điểm tích lũy theo lịch sử duyệt `TaskApproval`), bảng xếp hạng gia đình & lọc theo tuần/tháng/tất cả. | `StatisticsScreen` | `StatisticsScreen.kt`<br>`StatisticsData.kt`<br>`RollingStatisticsTime.kt` |
+| **9** | **Đa ngôn ngữ, Cài đặt & Edge-to-Edge** | Song ngữ Việt/Anh đổi tức thì đồng bộ cả Dialog/BottomSheet/Notification (`AppLanguage`), cài đặt nhắc trước 30p/1h/2h, hệ thống theme Glassmorphism & Edge-to-Edge (`WindowInsets`). | `SettingsScreen`<br>`Theme` & Components | `AppLanguage.kt`, `WindowInsets.kt`<br>`strings*.xml` (vi/en)<br>`Glassmorphism.kt`, `Theme.kt` |
 
 * **Bảo vệ dữ liệu cá nhân & Quyền riêng tư:** Cô lập dữ liệu tuyệt đối giữa các gia đình bằng khóa ngoại `familyId`; mã mời gia đình được mã hóa và bảo mật; chỉ thành viên trong cùng nhóm mới xem được thống kê nội bộ gia đình.
 
@@ -464,25 +466,24 @@ app/src/main/res/
 
 | Quyền | ADMIN | MEMBER |
 |-------|-------|--------|
-| Tạo nhiệm vụ | ✅ | ❌ |
-| Giao việc cho người khác | ✅ | ❌ |
-| Duyệt / Từ chối nhiệm vụ | ✅ | ❌ |
-| Tạo phần thưởng | ✅ | ❌ |
-| Duyệt yêu cầu đổi thưởng | ✅ | ❌ |
-| Cập nhật trạng thái việc của mình | ✅ | ✅ |
-| Tải ảnh minh chứng | ✅ | ✅ |
-| Xem danh sách gia đình | ✅ | ✅ |
+| Tạo nhiệm vụ (Một lần / Lặp lại / Linh hoạt tuần) | ✅ | ❌ |
+| Giao việc cho thành viên khác (không tự giao cho mình) | ✅ | ❌ |
+| Sửa / Hủy / Duyệt / Từ chối việc của người khác (không tự duyệt việc của mình) | ✅ | ❌ |
+| Tạo & duyệt phần thưởng | ✅ | ❌ |
+| Cập nhật trạng thái & nộp ảnh minh chứng việc được giao | ✅ *(khi có Admin khác duyệt)* | ✅ |
+| Xem danh sách gia đình, lịch & thống kê nội bộ | ✅ | ✅ |
 | Đổi thưởng bằng điểm | ❌ | ✅ |
 
 ---
 
 ## 🧪 Kiểm thử
 
-| Loại Test | Framework | Trạng thái |
+Dự án hiện có **37 bộ kiểm thử tự động** phủ toàn bộ phân quyền RBAC, Room Migrations (`v4 ➔ v13`), giao dịch cộng/trừ điểm, nộp minh chứng theo ngày, lịch lặp, khôi phục báo thức và đa ngôn ngữ:
+
+| Loại Test | Framework | Số lượng & Trạng thái |
 |-----------|-----------|------------|
-| Unit Test ViewModel | JUnit 4 | ✅ Configured |
-| UI Test | Espresso + Compose Test | ✅ Configured |
-| Integration Test | Room In-Memory DB | Tương lai |
+| Unit Test & Robolectric (`app/src/test`) | JUnit 4 + Robolectric 4.16.1 | ✅ **32** file test (phân quyền, migration v6–v13, lịch lặp, nhắc hạn, thống kê, đa ngôn ngữ) |
+| Integration Test (`app/src/androidTest`) | Room In-Memory DB + AndroidJUnit4 | ✅ **5** file test (`TaskRepositoryTest`, `FamilyRepositoryTest`, `RewardRepositoryTest`, `RecurringScheduleRepositoryTest`, `ProofImageStorageTest`) |
 
 ---
 
