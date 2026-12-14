@@ -105,14 +105,14 @@ Lộ trình được thiết kế bám sát các tiêu chí đánh giá môn h�
 
 #### 👤 1. Lỗ Mạnh Trường — Nhóm trưởng (Team Leader)
 * **Công việc chung nhóm:** 
-  - Khởi tạo kiến trúc dự án tổng thể: Thiết lập Clean Architecture + MVVM + Hilt DI + Room SQLite Database.
+  - Khởi tạo kiến trúc dự án tổng thể: Thiết lập Clean Architecture + MVVM + Hilt DI + Room SQLite Database (hiện ở **v13**, **12 bảng**, **10 DAO** cùng chuỗi Room Migrations `v4 ➔ v13` giữ nguyên dữ liệu).
   - Quản trị kho mã nguồn Git/GitHub, phân nhánh tính năng, điều phối tiến độ và ghép nối mã nguồn (merge code).
   - Quản lý phiên bản, kiểm tra mã nguồn (Code Review) và tổng hợp báo cáo kỹ thuật chung của nhóm.
 * **Chức năng cá nhân phụ trách:**
-  1. **Quản lý xác thực & Phân quyền:** Đăng ký, đăng nhập tài khoản, chọn vai trò (`ADMIN` - Bố/Mẹ / `MEMBER` - Con cái), chọn avatar emoji, mô phỏng OTP email (`LoginScreen.kt`, `LoginViewModel.kt`, `UserRepository.kt`, `UserDao.kt`).
-  2. **Phân chia công việc nhà:** Tạo mới công việc, giao việc trực tiếp cho từng thành viên hoặc cả nhà, gán mức ưu tiên (Cao/Trung/Thấp), hạn chót và điểm thưởng (`CreateEditTaskScreen.kt`, `Task.kt`).
-  3. **Vòng đời & Theo dõi tiến độ công việc:** Quản lý luồng 5 trạng thái (`TODO` ➔ `IN_PROGRESS` ➔ `PENDING_APPROVAL` ➔ `COMPLETED` / `REJECTED`), tải ảnh minh chứng thực tế khi hoàn thành, Admin duyệt/từ chối kèm lý do, tính năng thả biểu cảm emoji (`HomeScreen.kt`, `TaskDetailScreen.kt`, `TaskRepository.kt`, `TaskDao.kt`, `TaskReactionDao.kt`).
-* **Bảo vệ dữ liệu & Quyền riêng tư:** Triển khai cơ chế phân quyền Role-based Access Control (RBAC): Chỉ Admin mới được tạo việc, giao việc và duyệt việc; Member chỉ được thao tác trên công việc được giao của mình.
+  1. **Quản lý xác thực & Phân quyền:** Đăng ký, đăng nhập tài khoản, chọn vai trò (`ADMIN` - Bố/Mẹ tách riêng `relationLabel` khỏi avatar / `MEMBER` - Con cái), chọn avatar emoji, mô phỏng OTP email (`LoginScreen.kt`, `LoginViewModel.kt`, `UserRepository.kt`, `UserDao.kt`).
+  2. **Phân chia công việc nhà hợp nhất:** Màn hình tạo việc thống nhất tại Trang chủ hỗ trợ 3 chế độ (**Một lần**, **Lặp lại cố định**, **Linh hoạt trong tuần đủ N lần**), giao cho 1 người / cả nhà / mỗi người 1 việc, chọn ngày & giờ hạn chót, độ ưu tiên và điểm thưởng (`CreateEditTaskScreen.kt`, `Task.kt`, `TaskDeadlineSupport.kt`, `UnifiedRecurringDraft.kt`).
+  3. **Vòng đời, Duyệt ảnh & Nộp từng ngày:** Quản lý luồng 5 trạng thái (`TODO` ➔ `IN_PROGRESS` ➔ `PENDING_APPROVAL` ➔ `COMPLETED` / `REJECTED`), lưu ảnh minh chứng bền vững (`ProofImageStorage.kt`), nộp minh chứng độc lập từng ngày cho việc linh hoạt (`TaskSubmission`), lưu lịch sử duyệt (`TaskApproval`), chống duyệt nhầm bằng `submissionRevision` và thả biểu cảm emoji (`HomeScreen.kt`, `TaskDetailScreen.kt`, `FlexibleSubmissionList.kt`, `TaskRepository.kt`, `TaskPermissions.kt`).
+* **Bảo vệ dữ liệu & Quyền riêng tư:** Triển khai RBAC 2 lớp + kiểm tra `freshActor` trong `database.withTransaction`: chỉ Admin mới được tạo/giao/sửa/hủy/duyệt việc; cấm Admin tự giao, tự sửa, tự hủy hay tự duyệt việc của chính mình; chống kẹt việc khi chỉ còn 1 Admin (`ADMIN_MUST_STAY`).
 * **Mục tiêu Chuẩn đầu ra:**
   - **CLO1:** Hoàn thành tài liệu đặc tả User Flow, thiết kế giao diện Figma luồng Auth và Task (>75% đạt chuẩn).
   - **CLO2:** Viết mã Jetpack Compose, xử lý StateFlow phản ứng, xây dựng Entity/DAO Room cho Users & Tasks, tích hợp Hilt.
@@ -126,9 +126,9 @@ Lộ trình được thiết kế bám sát các tiêu chí đánh giá môn h�
   - Thiết lập cơ chế lập trình bất đồng bộ Kotlin Coroutines & Flow, xử lý giao dịch dữ liệu an toàn (Room Transactions).
   - Phối hợp kiểm thử chức năng nền và tối ưu hiệu năng hệ thống.
 * **Chức năng cá nhân phụ trách:**
-  1. **Lập kế hoạch theo tuần/ngày (Planning & Calendar):** Xây dựng màn hình Calendar tuần tương tác, hiển thị trực quan các chấm chỉ báo (dots indicator) ngày có việc, bộ lọc danh sách công việc theo ngày hẹn (`CalendarScreen.kt`).
-  2. **Hệ thống nhắc nhở thông minh (Push Notification):** Bắn thông báo đẩy local khi có việc mới được giao, cảnh báo hạn chót sắp đến, thông báo kết quả duyệt/từ chối công việc và thông báo kết quả đổi quà (`PushNotificationService.kt`, `NotificationDao.kt`, `NotificationItem.kt`).
-  3. **Tích điểm & Hệ sinh thái phần thưởng (Gamification & Rewards):** Tự động cộng điểm vào tài khoản thành viên khi hoàn thành việc nhà, danh mục phần thưởng gia đình phong phú, quy trình gửi yêu cầu đổi thưởng và Admin phê duyệt (`RewardsScreen.kt`, `RewardsViewModel.kt`, `RewardRepository.kt`, `RewardDao.kt`, `Reward.kt`).
+  1. **Lập kế hoạch & Lịch trình lặp lại (Planning & Recurring Schedules):** Màn hình Calendar tuần tương tác, dot indicator, dự kiến lịch lặp tương lai, khối việc linh hoạt trong tuần và quản lý lịch trình lặp hằng ngày/tuần kể cả việc linh hoạt lặp tuần với biên nhận chống tạo trùng khi kill process (`CalendarScreen.kt`, `RecurringScheduleSheet.kt`, `RecurringScheduleRepository.kt`, `RecurringScheduleViewModel.kt`).
+  2. **Hệ thống nhắc nhở thông minh (Push Notification & AlarmManager):** Bắn thông báo đẩy local khi có việc mới, duyệt/từ chối, đổi quà; nhắc hạn linh hoạt **30 phút / 1 giờ / 2 giờ**, nhắc sớm đa mốc cho việc linh hoạt, gộp mốc trễ và khôi phục báo thức bền vững qua `BootReceiver` (`DeadlineReminderScheduler.kt`, `DeadlineReminderStore.kt`, `DeadlineReminderPlan.kt`, `PushNotificationService.kt`, `NotificationDao.kt`).
+  3. **Tích điểm & Hệ sinh thái phần thưởng (Gamification & Rewards):** Tự động cộng điểm nguyên tử khi duyệt nhiệm vụ, danh mục phần thưởng gia đình, quy trình gửi yêu cầu đổi thưởng và Admin phê duyệt/từ chối hoàn điểm (`RewardsScreen.kt`, `RewardsViewModel.kt`, `RewardRepository.kt`, `RewardDao.kt`, `Reward.kt`).
 * **Bảo vệ dữ liệu & Quyền riêng tư:** Kiểm tra toàn vẹn số dư điểm (chặn việc trừ điểm âm, kiểm soát trạng thái giao dịch đổi thưởng), bảo vệ tính riêng tư của thông báo hệ thống.
 * **Mục tiêu Chuẩn đầu ra:**
   - **CLO1:** Đặc tả luồng tương tác lịch và cơ chế đổi thưởng Gamification; hoàn thiện bản thiết kế UI Figma Calendar và Rewards.
@@ -143,9 +143,9 @@ Lộ trình được thiết kế bám sát các tiêu chí đánh giá môn h�
   - Thiết kế Master Layout, khung điều hướng Navigation Compose và các thành phần UI dùng chung.
   - Cấu hình hạ tầng đa ngôn ngữ (Localization), đồng bộ chuỗi ký tự trên toàn hệ thống.
 * **Chức năng cá nhân phụ trách:**
-  1. **Khởi tạo & Quản lý nhóm gia đình:** Màn hình tạo gia đình mới với mã mời 6 chữ số ngẫu nhiên, cơ chế tham gia gia đình bằng mã mời, hiển thị danh sách thành viên trong nhóm kèm avatar và chức vụ (`FamilySetupScreen.kt`, `FamilyViewModel.kt`, `FamilyRepository.kt`, `FamilyDao.kt`, `FamilyGroup.kt`).
-  2. **Lịch sử công việc & Báo cáo thống kê năng suất:** Lập trình vẽ biểu đồ nâng cao bằng Compose Canvas API (Donut Chart phân bổ % trạng thái công việc, Bar Chart so sánh điểm số tích lũy các thành viên), Bảng xếp hạng thi đua gia đình (`StatisticsScreen.kt`, `HomeViewModel.kt`).
-  3. **Đa ngôn ngữ & Cài đặt hệ thống (Localization & Settings):** Hỗ trợ chuyển đổi song ngữ Tiếng Việt (mặc định) và Tiếng Anh tức thì, quản lý thông tin hồ sơ cá nhân, sao chép mã mời, tinh chỉnh giao diện người dùng thân thiện (`SettingsScreen.kt`, `strings.xml` vi/en, `Glassmorphism.kt`, `Color.kt`, `Theme.kt`).
+  1. **Khởi tạo & Quản lý nhóm gia đình:** Màn hình tạo gia đình mới với mã mời 6 chữ số ngẫu nhiên, cơ chế tham gia gia đình bằng mã mời (hỗ trợ cả Bố và Mẹ cùng quản lý nhóm), hiển thị danh sách thành viên và bảo vệ rời nhóm an toàn (`FamilySetupScreen.kt`, `FamilyViewModel.kt`, `FamilyRepository.kt`, `FamilyDao.kt`, `FamilyGroup.kt`).
+  2. **Lịch sử công việc & Báo cáo thống kê năng suất:** Vẽ biểu đồ bằng Compose Canvas API (Donut Chart phân bổ % trạng thái công việc, Bar Chart so sánh điểm số tích lũy theo lịch sử duyệt `TaskApproval`), bộ lọc tuần/tháng/tất cả và Bảng xếp hạng gia đình (`StatisticsScreen.kt`, `StatisticsData.kt`, `RollingStatisticsTime.kt`).
+  3. **Đa ngôn ngữ, Cài đặt & Edge-to-Edge (Localization, Settings & UI):** Chuyển đổi song ngữ Tiếng Việt / Tiếng Anh tức thì đồng bộ cả Dialog/BottomSheet và Notification (`AppLanguage.kt`), cài đặt nhắc trước 30p/1h/2h, sao chép mã mời, hệ thống Glassmorphism và Edge-to-Edge (`SettingsScreen.kt`, `SettingsViewModel.kt`, `WindowInsets.kt`, `strings*.xml` vi/en, `Glassmorphism.kt`, `Theme.kt`).
 * **Bảo vệ dữ liệu & Quyền riêng tư:** Cô lập dữ liệu giữa các nhóm gia đình bằng khóa ngoại `familyId`; mã mời gia đình được mã hóa và bảo mật; thông tin cá nhân và bảng thành tích chỉ hiển thị trong nội bộ gia đình.
 * **Mục tiêu Chuẩn đầu ra:**
   - **CLO1:** Thiết kế hoàn chỉnh Design System và màn hình UI Family, Statistics, Settings trên Figma (>75% giao diện đẹp, tối ưu).
