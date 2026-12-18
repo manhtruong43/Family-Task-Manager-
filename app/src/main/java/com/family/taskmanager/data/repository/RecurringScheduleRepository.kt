@@ -234,7 +234,7 @@ class RecurringScheduleRepository @Inject constructor(
             val schedule = stored.withCurrentManager(members)
             if (!schedule.canBeManagedBy(freshActor, members)) return@withTransaction RecurringResult.INVALID_ASSIGNEE
 
-            if (active && schedule.hasMissingDedicatedRecipient(members)) return@withTransaction RecurringResult.INVALID_ASSIGNEE
+            if (active && schedule.isFlexibleWeekly && schedule.hasMissingDedicatedRecipient(members)) return@withTransaction RecurringResult.INVALID_ASSIGNEE
             if (active && schedule.isFlexibleWeekly && schedule.targetCount > schedule.maximumWeeklyRounds()) {
                 return@withTransaction RecurringResult.INVALID_CONFIGURATION
             }
@@ -328,8 +328,8 @@ class RecurringScheduleRepository @Inject constructor(
                 // Sửa lịch mồ côi trước cả kiểm tra kỳ đã sinh, giữ nguyên marker và các Task cũ.
                 if (schedule != stored) dao.upsert(schedule)
                 if (!schedule.isActive) return@withTransaction emptyList()
-                if (schedule.hasMissingDedicatedRecipient(members) ||
-                    (schedule.isFlexibleWeekly && schedule.targetCount > schedule.maximumWeeklyRounds())) {
+                if (schedule.isFlexibleWeekly &&
+                    (schedule.hasMissingDedicatedRecipient(members) || schedule.targetCount > schedule.maximumWeeklyRounds())) {
                     dao.upsert(schedule.copy(isActive = false))
                     return@withTransaction emptyList()
                 }

@@ -196,9 +196,14 @@ data class RecurringSchedule(
             it.role == UserRole.ADMIN && it.id != worker.id
         }
         return when {
-            assignedToUserId.isNotEmpty() -> listOfNotNull(
-                familyMembers.firstOrNull { it.id == assignedToUserId && hasReviewer(it) }
-            )
+            assignedToUserId.isNotEmpty() -> {
+                val worker = familyMembers.firstOrNull { it.id == assignedToUserId }
+                when {
+                    worker != null -> if (hasReviewer(worker)) listOf(worker) else emptyList()
+                    isFlexibleWeekly -> emptyList()
+                    else -> listOf(null)
+                }
+            }
             assignmentMode == RecurringAssignmentMode.EACH_MEMBER -> familyMembers.filter {
                 it.id != createdByUserId && hasReviewer(it) &&
                     (selectedAssigneeIds.isEmpty() || it.id in selectedAssigneeIds)

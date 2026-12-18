@@ -403,7 +403,7 @@ class DeadlineReminderSchedulerTest {
             { it.copy(status = TaskStatus.COMPLETED) },
             { null },
             { it.copy(deadlineTimestamp = now - 1) },
-            { it.copy(status = TaskStatus.PENDING_APPROVAL) },
+            { it.copy(status = TaskStatus.PENDING_APPROVAL, pendingSubmissionCount = it.targetCount) },
             { it.copy(completedCount = it.targetCount) }
         )
         mutations.forEachIndexed { index, mutate ->
