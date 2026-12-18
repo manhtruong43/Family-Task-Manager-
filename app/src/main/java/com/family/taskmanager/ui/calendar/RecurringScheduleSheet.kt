@@ -405,13 +405,15 @@ fun RecurringScheduleSheet(
                         .heightIn(max = 520.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val currentMember = members.firstOrNull { it.id == currentUserId }
                     items(schedules, key = { it.id }) { schedule ->
+                        val displaySchedule = schedule.displayForMembers(members)
+                        val canManage = isAdmin && displaySchedule.canBeManagedBy(currentMember, members)
+                        val canEdit = canManage || (isAdmin && displaySchedule.canRecoverManagerBy(currentMember, members))
                         ScheduleCard(
-                            schedule = schedule,
-                            canManage = isAdmin && schedule.canBeManagedBy(
-                                members.firstOrNull { it.id == currentUserId }, members
-                            ),
-                            canEdit = isAdmin && schedule.canEditBy(members.firstOrNull { it.id == currentUserId }, members),
+                            schedule = displaySchedule,
+                            canManage = canManage,
+                            canEdit = canEdit,
                             enabled = !dismissBlocked(),
                             onToggleActive = { active -> onToggleActive(schedule, active) },
                             onEdit = {
@@ -668,7 +670,7 @@ private fun ScheduleCard(
                             checkedTrackColor = RecAccent
                         )
                     )
-                } else if (!schedule.isActive) {
+                } else if (!canEdit && !schedule.isActive) {
                     Text(stringResource(R.string.rec_paused), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
                 }
             }
@@ -732,7 +734,7 @@ private fun RecurringEditorDialog(
     var repeatType by rememberSaveable { mutableStateOf(initial?.repeatType ?: RepeatType.DAILY) }
     var daysMask by rememberSaveable { mutableIntStateOf(initial?.daysOfWeekMask ?: 0) }
     var dueMinute by rememberSaveable {
-        mutableIntStateOf(initial?.dueMinuteOfDay ?: RecurringSchedule.DEFAULT_DUE_MINUTE)
+        mutableIntStateOf((initial?.dueMinuteOfDay ?: RecurringSchedule.DEFAULT_DUE_MINUTE).coerceIn(0, 1439))
     }
 
     val points = pointsText.toIntOrNull()
@@ -741,7 +743,8 @@ private fun RecurringEditorDialog(
     val effectiveMode = if (flexible && assigneeId.isEmpty()) RecurringAssignmentMode.EACH_MEMBER else assignmentMode
     val effectiveIds = if (allRecipients || assigneeId.isNotEmpty() || effectiveMode != RecurringAssignmentMode.EACH_MEMBER) emptyList() else selectedIds
     val recipientsValid = assigneeId.isNotEmpty() || effectiveMode != RecurringAssignmentMode.EACH_MEMBER || allRecipients || selectedIds.isNotEmpty()
-    val configurationValid = !flexible || targetCount <= if (dueMinute == 0) 6 else 7
+    val configurationValid = !flexible ||
+        targetCount in Task.MIN_FLEXIBLE_TARGET_COUNT..RecurringSchedule.maximumWeeklyRounds(dueMinute)
     val canManageDraft = canManageRecurringDraft(initial, currentUserId, familyMembers, assigneeId, effectiveMode, effectiveIds)
     val canSave = title.isNotBlank() && pointsValid && daysValid && recipientsValid && configurationValid && canManageDraft && !isProcessing
     val resultMessage = when (actionResult) {
@@ -1087,7 +1090,8 @@ fun repeatDescription(schedule: RecurringSchedule): String {
 private fun assigneeLabel(schedule: RecurringSchedule): String =
     when {
         schedule.assignedToUserId.isNotBlank() -> schedule.assignedToUserName
-        schedule.selectedAssigneeIds.isNotEmpty() -> stringResource(R.string.rec_selected_count, schedule.selectedAssigneeIds.size)
+        schedule.assignmentMode == RecurringAssignmentMode.EACH_MEMBER && schedule.selectedAssigneeIds.isNotEmpty() ->
+            stringResource(R.string.rec_selected_count, schedule.selectedAssigneeIds.size)
         schedule.assignmentMode == RecurringAssignmentMode.EACH_MEMBER -> stringResource(R.string.rec_everyone_each)
         else -> stringResource(R.string.rec_everyone_shared)
     }

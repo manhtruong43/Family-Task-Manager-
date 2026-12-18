@@ -375,7 +375,7 @@ fun CalendarScreen(
                 // ─── Lịch trình cố định (Chức năng 6) ───
                 item {
                     RecurringSummaryCard(
-                        activeCount = schedules.count { it.isActive },
+                        activeCount = schedules.count { it.displayForMembers(members).isActive },
                         totalCount = schedules.size,
                         isAdmin = isAdmin,
                         onOpen = { showSchedules = true }

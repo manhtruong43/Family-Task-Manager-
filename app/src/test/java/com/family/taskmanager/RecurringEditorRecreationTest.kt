@@ -388,4 +388,62 @@ class RecurringEditorRecreationTest {
         compose.onNodeWithText("Discard me").assertDoesNotExist()
         compose.onNodeWithText(label(R.string.rec_save)).assertIsNotEnabled()
     }
+
+    @Test fun scheduleCard_normalizesDepartedFixedRecipient_andIgnoresEmptyOrCrossFamilyMembers() {
+        val ghostFixed = stored.copy(
+            id = "ghost-fixed", title = "Take out trash", isActive = true,
+            assignedToUserId = "ghost", assignedToUserName = "Departed User",
+            assignmentMode = RecurringAssignmentMode.EACH_MEMBER
+        )
+        schedules.value = listOf(ghostFixed)
+        members.value = listOf(mom, na)
+        setSheetContent()
+
+        compose.onNodeWithText(label(R.string.rec_everyone_shared), substring = true).assertExists()
+        compose.onNodeWithText("Departed User", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.rec_paused)).assertDoesNotExist()
+        compose.onNode(isToggleable()).assertIsOn()
+
+        // Cross-family members during family switch must not falsely render active schedule as paused.
+        compose.runOnIdle {
+            members.value = listOf(mom.copy(familyId = "other-family"))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(label(R.string.rec_paused)).assertDoesNotExist()
+
+        // Empty unloaded members must also keep the active schedule un-paused.
+        compose.runOnIdle {
+            members.value = emptyList()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(label(R.string.rec_paused)).assertDoesNotExist()
+
+        // Active FLEXIBLE_WEEKLY schedule with a departed recipient renders switch OFF + single Paused label.
+        compose.runOnIdle {
+            members.value = listOf(mom, na)
+            schedules.value = listOf(
+                ghostFixed.copy(
+                    id = "ghost-flex", taskMode = TaskMode.FLEXIBLE_WEEKLY, targetCount = 3, isActive = true
+                )
+            )
+        }
+        compose.waitForIdle()
+        compose.onNode(isToggleable()).assertIsOff()
+        compose.onAllNodesWithText(label(R.string.rec_paused)).assertCountEquals(1)
+
+        // Orphan-recovery card (canManage=false, canEdit=true, displaySchedule.isActive=false) shows single Paused label.
+        compose.runOnIdle {
+            schedules.value = listOf(
+                stored.copy(
+                    id = "orphan-flex", createdByUserId = "departed-admin",
+                    assignedToUserId = "", assignedToUserName = "",
+                    assignmentMode = RecurringAssignmentMode.EACH_MEMBER,
+                    selectedAssigneeIds = listOf(mom.id),
+                    taskMode = TaskMode.FLEXIBLE_WEEKLY, targetCount = 3, isActive = true
+                )
+            )
+        }
+        compose.waitForIdle()
+        compose.onAllNodesWithText(label(R.string.rec_paused)).assertCountEquals(1)
+    }
 }

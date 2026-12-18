@@ -220,29 +220,88 @@ class RecurringOwnershipRepositoryTest {
         assertEquals(dad.id, current().createdByUserId)
         assertEquals("", current().assignedToUserId)
         assertEquals(RecurringAssignmentMode.SHARED, current().assignmentMode)
+    }
 
-        // Lịch cố định trỏ tới người đã rời nhóm: chuẩn hóa về việc chung khi bật lại / sinh việc / mở editor.
+    @Test fun departedDedicatedFixedSchedule_normalizesOnEditorAndResume() = runBlocking<Unit> {
         val fixedGhost = each.copy(
             id = "fixed-ghost", createdByUserId = dad.id, isActive = false,
             assignedToUserId = "ghost", assignedToUserName = "Người cũ",
-            assignmentMode = RecurringAssignmentMode.EACH_MEMBER
+            assignmentMode = RecurringAssignmentMode.EACH_MEMBER,
+            selectedAssigneeIds = listOf(dad.id, na.id)
         )
         db.recurringScheduleDao().upsert(fixedGhost)
+
         val editorInitial = prepareRecurringEditor(fixedGhost, members(), dad.id).initial!!
         assertEquals("", editorInitial.assignedToUserId)
         assertEquals(RecurringAssignmentMode.SHARED, editorInitial.assignmentMode)
-        assertEquals(RecurringResult.RESUMED, schedules.setActive(dad, fixedGhost.id, true))
-        val resumedFixed = db.recurringScheduleDao().getById(fixedGhost.id)!!
-        assertTrue(resumedFixed.isActive)
-        assertEquals("", resumedFixed.assignedToUserId)
-        assertEquals("", resumedFixed.assignedToUserName)
-        assertEquals(RecurringAssignmentMode.SHARED, resumedFixed.assignmentMode)
-        val fixedTasks = db.taskDao().getTasksByFamily("f").first()
-        assertEquals(1, fixedTasks.size)
-        assertTrue(fixedTasks.single().openToAll)
-        assertEquals("", fixedTasks.single().assignedToUserId)
+        assertTrue(editorInitial.selectedAssigneeIds.isEmpty())
 
-        // Lịch linh hoạt trỏ tới người đã rời nhóm: từ chối bật lại và tự tạm dừng khi sinh việc.
+        assertEquals(RecurringResult.RESUMED, schedules.setActive(dad, fixedGhost.id, true))
+        val resumed = db.recurringScheduleDao().getById(fixedGhost.id)!!
+        assertTrue(resumed.isActive)
+        assertEquals("", resumed.assignedToUserId)
+        assertEquals("", resumed.assignedToUserName)
+        assertEquals(RecurringAssignmentMode.SHARED, resumed.assignmentMode)
+        assertTrue(resumed.selectedAssigneeIds.isEmpty())
+
+        val generatedTask = db.taskDao().getTasksByFamily("f").first().single()
+        assertEquals(fixedGhost.taskIdFor(day), generatedTask.id)
+        assertTrue(generatedTask.openToAll)
+        assertEquals("", generatedTask.assignedToUserId)
+    }
+
+    @Test fun departedDedicatedFixedSchedule_normalizesOnDirectGeneration() = runBlocking<Unit> {
+        val activeFixedGhost = each.copy(
+            id = "active-fixed-ghost", createdByUserId = dad.id, isActive = true,
+            assignedToUserId = "ghost", assignedToUserName = "Người cũ",
+            assignmentMode = RecurringAssignmentMode.EACH_MEMBER,
+            selectedAssigneeIds = listOf(dad.id, na.id)
+        )
+        db.recurringScheduleDao().upsert(activeFixedGhost)
+
+        assertEquals(1, schedules.generateDueTasks())
+        val persisted = db.recurringScheduleDao().getById(activeFixedGhost.id)!!
+        assertTrue(persisted.isActive)
+        assertEquals("", persisted.assignedToUserId)
+        assertEquals("", persisted.assignedToUserName)
+        assertEquals(RecurringAssignmentMode.SHARED, persisted.assignmentMode)
+        assertTrue(persisted.selectedAssigneeIds.isEmpty())
+
+        val generatedTask = db.taskDao().getTasksByFamily("f").first().single()
+        assertEquals(activeFixedGhost.taskIdFor(day), generatedTask.id)
+        assertTrue(generatedTask.openToAll)
+        assertEquals("", generatedTask.assignedToUserId)
+    }
+
+    @Test fun activeMemberDeparture_resetsLegacyFixedScheduleToShared() = runBlocking<Unit> {
+        val naFixed = each.copy(
+            id = "na-fixed-legacy", createdByUserId = dad.id, isActive = true,
+            assignedToUserId = na.id, assignedToUserName = na.name,
+            assignmentMode = RecurringAssignmentMode.EACH_MEMBER,
+            selectedAssigneeIds = listOf(dad.id, na.id)
+        )
+        val naFlex = naFixed.copy(
+            id = "na-flex-legacy", taskMode = TaskMode.FLEXIBLE_WEEKLY, targetCount = 3
+        )
+        db.recurringScheduleDao().upsert(naFixed)
+        db.recurringScheduleDao().upsert(naFlex)
+
+        assertTrue(families.leaveFamily(na.id) is FamilyResult.Success)
+        val releasedFixed = db.recurringScheduleDao().getById(naFixed.id)!!
+        assertTrue(releasedFixed.isActive)
+        assertEquals("", releasedFixed.assignedToUserId)
+        assertEquals("", releasedFixed.assignedToUserName)
+        assertEquals(RecurringAssignmentMode.SHARED, releasedFixed.assignmentMode)
+        assertTrue(releasedFixed.selectedAssigneeIds.isEmpty())
+
+        val releasedFlex = db.recurringScheduleDao().getById(naFlex.id)!!
+        assertFalse(releasedFlex.isActive)
+        assertEquals(na.id, releasedFlex.assignedToUserId)
+        assertEquals(RecurringAssignmentMode.SHARED, releasedFlex.assignmentMode)
+        assertTrue(releasedFlex.selectedAssigneeIds.isEmpty())
+    }
+
+    @Test fun departedDedicatedFlexibleSchedule_rejectsResumeAndAutoPausesOnGeneration() = runBlocking<Unit> {
         val flexGhost = each.copy(
             id = "flex-ghost", createdByUserId = dad.id, isActive = false,
             assignedToUserId = "ghost", assignedToUserName = "Người cũ",
@@ -255,8 +314,63 @@ class RecurringOwnershipRepositoryTest {
 
         db.recurringScheduleDao().upsert(flexGhost.copy(isActive = true))
         assertEquals(0, schedules.generateDueTasks())
-        val pausedFlex = db.recurringScheduleDao().getById(flexGhost.id)!!
-        assertFalse(pausedFlex.isActive)
-        assertEquals("ghost", pausedFlex.assignedToUserId)
+        val paused = db.recurringScheduleDao().getById(flexGhost.id)!!
+        assertFalse(paused.isActive)
+        assertEquals("ghost", paused.assignedToUserId)
+        assertTrue(db.taskDao().getTasksByFamily("f").first().isEmpty())
+    }
+
+    @Test fun editingUnreconciledInvalidFlexibleSchedule_preservesPausedStateUntilResumed() = runBlocking<Unit> {
+        val monday = LocalDate.of(2026, 11, 9)
+        schedules.clock = Clock.fixed(monday.atTime(10, 0).toInstant(ZoneOffset.UTC), ZoneOffset.UTC)
+        val departedFlex = each.copy(
+            id = "active-departed-flex", createdByUserId = dad.id, isActive = true,
+            assignedToUserId = "ghost", assignedToUserName = "Người cũ",
+            assignmentMode = RecurringAssignmentMode.EACH_MEMBER,
+            selectedAssigneeIds = listOf(dad.id, na.id),
+            taskMode = TaskMode.FLEXIBLE_WEEKLY, targetCount = 3
+        )
+        val impossibleFlex = each.copy(
+            id = "active-impossible-flex", createdByUserId = dad.id, isActive = true,
+            assignedToUserId = na.id, assignedToUserName = na.name,
+            assignmentMode = RecurringAssignmentMode.SHARED,
+            dueMinuteOfDay = 0, taskMode = TaskMode.FLEXIBLE_WEEKLY, targetCount = 7
+        )
+        db.recurringScheduleDao().upsert(departedFlex)
+        db.recurringScheduleDao().upsert(impossibleFlex)
+
+        val fixedInput = RecurringScheduleInput(
+            title = "Đọc sách", description = "", assigneeId = na.id, priority = TaskPriority.MEDIUM,
+            points = 20, repeatType = RepeatType.WEEKLY, daysOfWeekMask = 0, dueMinuteOfDay = 1200,
+            assignmentMode = RecurringAssignmentMode.SHARED, taskMode = TaskMode.FLEXIBLE_WEEKLY, targetCount = 3
+        )
+        assertEquals(RecurringResult.SAVED, schedules.saveSchedule(dad, departedFlex.id, fixedInput))
+        assertEquals(RecurringResult.SAVED, schedules.saveSchedule(dad, impossibleFlex.id, fixedInput.copy(dueMinuteOfDay = 0, targetCount = 6)))
+
+        val savedDeparted = db.recurringScheduleDao().getById(departedFlex.id)!!
+        val savedImpossible = db.recurringScheduleDao().getById(impossibleFlex.id)!!
+        assertFalse(savedDeparted.isActive)
+        assertFalse(savedImpossible.isActive)
+        assertTrue(db.taskDao().getTasksByFamily("f").first().isEmpty())
+
+        // Chỉ sau khi bật lại tường minh mới sinh việc.
+        assertEquals(RecurringResult.RESUMED, schedules.setActive(dad, departedFlex.id, true))
+        assertEquals(1, db.taskDao().getTasksByFamily("f").first().size)
+
+        // Các cấu hình linh hoạt không hợp lệ khác (targetCount <= 1 hoặc chế độ SHARED) cũng tự tạm dừng và bị từ chối khi bật lại.
+        val lowTargetFlex = impossibleFlex.copy(id = "low-target-flex", targetCount = 1, dueMinuteOfDay = 1200, isActive = true)
+        val sharedFlex = impossibleFlex.copy(
+            id = "shared-flex", assignedToUserId = "", assignedToUserName = "",
+            assignmentMode = RecurringAssignmentMode.SHARED, targetCount = 3, dueMinuteOfDay = 1200, isActive = true
+        )
+        db.recurringScheduleDao().upsert(lowTargetFlex)
+        db.recurringScheduleDao().upsert(sharedFlex)
+        assertFalse(lowTargetFlex.displayForMembers(members()).isActive)
+        assertFalse(sharedFlex.displayForMembers(members()).isActive)
+        assertEquals(RecurringResult.INVALID_CONFIGURATION, schedules.setActive(dad, lowTargetFlex.id, true))
+        assertEquals(RecurringResult.INVALID_CONFIGURATION, schedules.setActive(dad, sharedFlex.id, true))
+        assertEquals(0, schedules.generateDueTasks())
+        assertFalse(db.recurringScheduleDao().getById(lowTargetFlex.id)!!.isActive)
+        assertFalse(db.recurringScheduleDao().getById(sharedFlex.id)!!.isActive)
     }
 }

@@ -148,10 +148,9 @@ class RecurringScheduleRepository @Inject constructor(
             val mask = input.daysOfWeekMask and RecurringSchedule.ALL_DAYS_MASK
             val flexible = input.taskMode == com.family.taskmanager.data.model.TaskMode.FLEXIBLE_WEEKLY
             if (!flexible && input.repeatType == RepeatType.WEEKLY && mask == 0) return@withTransaction RecurringResult.NO_DAYS
-            if ((flexible && input.targetCount !in Task.MIN_FLEXIBLE_TARGET_COUNT..Task.MAX_FLEXIBLE_TARGET_COUNT) ||
+            if ((flexible && input.targetCount !in Task.MIN_FLEXIBLE_TARGET_COUNT..RecurringSchedule.maximumWeeklyRounds(input.dueMinuteOfDay)) ||
                 (!flexible && input.targetCount != 1) ||
-                (flexible && input.assigneeId.isEmpty() && input.assignmentMode != RecurringAssignmentMode.EACH_MEMBER) ||
-                (flexible && input.dueMinuteOfDay.coerceIn(0, 1439) == 0 && input.targetCount == 7)) {
+                (flexible && input.assigneeId.isEmpty() && input.assignmentMode != RecurringAssignmentMode.EACH_MEMBER)) {
                 return@withTransaction RecurringResult.INVALID_CONFIGURATION
             }
 
@@ -235,7 +234,7 @@ class RecurringScheduleRepository @Inject constructor(
             if (!schedule.canBeManagedBy(freshActor, members)) return@withTransaction RecurringResult.INVALID_ASSIGNEE
 
             if (active && schedule.isFlexibleWeekly && schedule.hasMissingDedicatedRecipient(members)) return@withTransaction RecurringResult.INVALID_ASSIGNEE
-            if (active && schedule.isFlexibleWeekly && schedule.targetCount > schedule.maximumWeeklyRounds()) {
+            if (active && schedule.hasInvalidFlexibleConfiguration()) {
                 return@withTransaction RecurringResult.INVALID_CONFIGURATION
             }
             val updated = schedule.copy(isActive = active)
@@ -325,14 +324,9 @@ class RecurringScheduleRepository @Inject constructor(
                 val stored = dao.getById(candidate.id) ?: return@withTransaction emptyList<GenerationResult>()
                 val members = database.userDao().getUsersByFamilySync(stored.familyId)
                 val schedule = stored.withCurrentManager(members)
-                // Sửa lịch mồ côi trước cả kiểm tra kỳ đã sinh, giữ nguyên marker và các Task cũ.
+                // Sửa lịch mồ côi/tự tạm dừng trước cả kiểm tra kỳ đã sinh, giữ nguyên marker và các Task cũ.
                 if (schedule != stored) dao.upsert(schedule)
                 if (!schedule.isActive) return@withTransaction emptyList()
-                if (schedule.isFlexibleWeekly &&
-                    (schedule.hasMissingDedicatedRecipient(members) || schedule.targetCount > schedule.maximumWeeklyRounds())) {
-                    dao.upsert(schedule.copy(isActive = false))
-                    return@withTransaction emptyList()
-                }
                 val occurrence = schedule.occurrenceDateFor(today)
                 val occurrenceEpoch = occurrence.toEpochDay()
                 if (schedule.lastGeneratedEpochDay >= occurrenceEpoch) return@withTransaction emptyList()

@@ -9,6 +9,7 @@ import java.time.temporal.TemporalAdjusters
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 
 /** Kiểu lặp lại của lịch trình cố định. */
 enum class RepeatType {
@@ -88,7 +89,7 @@ data class RecurringSchedule(
     fun usableWorkDays(nowMillis: Long, zone: ZoneId = ZoneId.systemDefault()): Int =
         FlexibleWorkDates.countAvailable(nowMillis, dueAtMillis(dateOf(nowMillis, zone), zone), zone)
 
-    fun maximumWeeklyRounds(): Int = if (dueMinuteOfDay.coerceIn(0, 1439) == 0) 6 else 7
+    fun maximumWeeklyRounds(): Int = maximumWeeklyRounds(dueMinuteOfDay)
 
     /** Id cố định cho nhiệm vụ sinh ra vào ngày [date] -> không bao giờ sinh trùng 2 lần. */
     fun taskIdFor(date: LocalDate): String = "rec_${id}_${occurrenceDateFor(date).toEpochDay()}"
@@ -105,7 +106,7 @@ data class RecurringSchedule(
         zone: ZoneId = ZoneId.systemDefault()
     ): List<Task> {
         val effective = withCurrentManager(members)
-        if (!effective.hasSafeManager(members)) return emptyList()
+        if (!effective.hasSafeManager(members) || effective.shouldAutoPauseFlexible(members)) return emptyList()
         val assignees = effective.recipientsForOccurrence(members)
         val separateForEveryone = effective.assignedToUserId.isEmpty() &&
             effective.assignmentMode == RecurringAssignmentMode.EACH_MEMBER
@@ -160,29 +161,56 @@ data class RecurringSchedule(
             candidates.isNotEmpty() -> candidates.first().id
             else -> null
         }
+        val nextAssignmentMode = if (assignedToUserId.isNotEmpty()) RecurringAssignmentMode.SHARED else assignmentMode
+        val nextSelectedIds = if (assignedToUserId.isEmpty() && nextAssignmentMode == RecurringAssignmentMode.EACH_MEMBER) {
+            selectedAssigneeIds
+        } else emptyList()
+        val needsFieldCleanup = nextAssignmentMode != assignmentMode || nextSelectedIds != selectedAssigneeIds
         if (managerId != null) {
-            return if (!isFlexibleWeekly && hasMissingDedicatedRecipient(members)) copy(
-                createdByUserId = managerId,
-                assignedToUserId = "",
-                assignedToUserName = "",
-                assignmentMode = RecurringAssignmentMode.SHARED,
-                selectedAssigneeIds = emptyList()
-            ) else if (managerId == createdByUserId) this else copy(createdByUserId = managerId)
+            if (!isFlexibleWeekly && hasMissingDedicatedRecipient(members)) {
+                return asSharedWithManager(managerId)
+            }
+            val nextActive = isActive && !shouldAutoPauseFlexible(members)
+            return when {
+                needsFieldCleanup -> copy(
+                    createdByUserId = managerId,
+                    isActive = nextActive,
+                    assignmentMode = nextAssignmentMode,
+                    selectedAssigneeIds = nextSelectedIds
+                )
+                managerId == createdByUserId && nextActive == isActive -> this
+                else -> copy(createdByUserId = managerId, isActive = nextActive)
+            }
         }
-        val admins = members.filter { it.familyId == familyId && it.role == UserRole.ADMIN }.distinctBy { it.id }
+        val admins = if (familyId.isBlank()) emptyList()
+            else members.filter { it.familyId == familyId && it.role == UserRole.ADMIN }.distinctBy { it.id }
         // Giữ tương thích lịch cố định cũ. Lịch linh hoạt không được tự mở rộng tập người nhận.
-        return if (!isFlexibleWeekly && assignedToUserId.isNotEmpty() && admins.size == 1) copy(
-            createdByUserId = admins.single().id,
-            assignedToUserId = "",
-            assignedToUserName = "",
-            assignmentMode = RecurringAssignmentMode.SHARED,
-            selectedAssigneeIds = emptyList()
-        ) else copy(isActive = false)
+        return if (!isFlexibleWeekly && assignedToUserId.isNotEmpty() && admins.size == 1) {
+            asSharedWithManager(admins.single().id)
+        } else if (needsFieldCleanup) {
+            copy(
+                isActive = false,
+                assignmentMode = nextAssignmentMode,
+                selectedAssigneeIds = nextSelectedIds
+            )
+        } else if (isActive) copy(isActive = false) else this
     }
 
-    private fun managerCandidates(members: List<User>): List<User> = members
+    /** Chuẩn hóa trạng thái hiển thị khi danh sách thành viên cùng gia đình đã tải. */
+    fun displayForMembers(members: List<User>): RecurringSchedule =
+        if (familyId.isNotBlank() && members.any { it.familyId == familyId }) withCurrentManager(members) else this
+
+    private fun asSharedWithManager(managerId: String): RecurringSchedule = copy(
+        createdByUserId = managerId,
+        assignedToUserId = "",
+        assignedToUserName = "",
+        assignmentMode = RecurringAssignmentMode.SHARED,
+        selectedAssigneeIds = emptyList()
+    )
+
+    private fun managerCandidates(members: List<User>): List<User> = if (familyId.isBlank()) emptyList() else members
         .filter { it.familyId == familyId && it.role == UserRole.ADMIN && it.id != assignedToUserId }
-        .filter { assignmentMode != RecurringAssignmentMode.EACH_MEMBER ||
+        .filter { assignedToUserId.isNotEmpty() || assignmentMode != RecurringAssignmentMode.EACH_MEMBER ||
             selectedAssigneeIds.isEmpty() || it.id !in selectedAssigneeIds }
         .distinctBy { it.id }.sortedBy { it.id }
 
@@ -200,22 +228,28 @@ data class RecurringSchedule(
         canBeManagedBy(actor, members) || canRecoverManagerBy(actor, members)
 
     fun hasMissingDedicatedRecipient(members: List<User>): Boolean =
-        assignedToUserId.isNotEmpty() && members.none { it.id == assignedToUserId && it.familyId == familyId }
+        assignedToUserId.isNotEmpty() &&
+            (familyId.isBlank() || members.none { it.id == assignedToUserId && it.familyId == familyId })
+
+    fun hasInvalidFlexibleConfiguration(): Boolean =
+        isFlexibleWeekly && (
+            targetCount !in Task.MIN_FLEXIBLE_TARGET_COUNT..maximumWeeklyRounds() ||
+                (assignedToUserId.isEmpty() && assignmentMode != RecurringAssignmentMode.EACH_MEMBER)
+            )
+
+    fun shouldAutoPauseFlexible(members: List<User>): Boolean =
+        isFlexibleWeekly && (hasMissingDedicatedRecipient(members) || hasInvalidFlexibleConfiguration())
 
     private fun recipientsForOccurrence(members: List<User>): List<User?> {
+        if (familyId.isBlank()) return emptyList()
         val familyMembers = members.filter { it.familyId == familyId }.distinctBy { it.id }
         fun hasReviewer(worker: User): Boolean = familyMembers.any {
             it.role == UserRole.ADMIN && it.id != worker.id
         }
         return when {
-            assignedToUserId.isNotEmpty() -> {
-                val worker = familyMembers.firstOrNull { it.id == assignedToUserId }
-                when {
-                    worker != null -> if (hasReviewer(worker)) listOf(worker) else emptyList()
-                    isFlexibleWeekly -> emptyList()
-                    else -> listOf(null)
-                }
-            }
+            assignedToUserId.isNotEmpty() -> listOfNotNull(
+                familyMembers.firstOrNull { it.id == assignedToUserId && hasReviewer(it) }
+            )
             assignmentMode == RecurringAssignmentMode.EACH_MEMBER -> familyMembers.filter {
                 it.id != createdByUserId && hasReviewer(it) &&
                     (selectedAssigneeIds.isEmpty() || it.id in selectedAssigneeIds)
@@ -246,8 +280,13 @@ data class RecurringSchedule(
         fun dateOf(millis: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate =
             Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
 
-        fun formatMinuteOfDay(minuteOfDay: Int): String =
-            "%02d:%02d".format(minuteOfDay / 60, minuteOfDay % 60)
+        fun formatMinuteOfDay(minuteOfDay: Int): String {
+            val clamped = minuteOfDay.coerceIn(0, 1439)
+            return "%02d:%02d".format(Locale.US, clamped / 60, clamped % 60)
+        }
+
+        fun maximumWeeklyRounds(dueMinuteOfDay: Int): Int =
+            if (dueMinuteOfDay.coerceIn(0, 1439) == 0) 6 else Task.MAX_FLEXIBLE_TARGET_COUNT
     }
 }
 

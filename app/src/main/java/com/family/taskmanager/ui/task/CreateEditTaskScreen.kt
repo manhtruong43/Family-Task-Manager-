@@ -298,7 +298,7 @@ fun CreateEditTaskScreen(
             assignMode = if (draft.assignmentMode == RecurringAssignmentMode.EACH_MEMBER) AssignMode.EACH else AssignMode.ANYONE
             repeatType = draft.repeatType
             daysOfWeekMask = draft.daysMask
-            recurringDueMinute = draft.dueMinute
+            recurringDueMinute = draft.dueMinute.coerceIn(0, 1439)
         },
         onSaved = {
             Toast.makeText(context, context.getString(R.string.rec_msg_saved), Toast.LENGTH_SHORT).show()
@@ -311,7 +311,7 @@ fun CreateEditTaskScreen(
     val taskTypeSwitchEnabled = !busy && recurringSession.initialized && recurringSession.editingId == null
     val flexibleRecurringDueMinute = recurringDueMinute
     val recurringConfigurationValid = !isRecurringMode || !isFlexibleMode ||
-        flexibleTargetCount <= (if (flexibleRecurringDueMinute == 0) 6 else 7)
+        flexibleTargetCount in Task.MIN_FLEXIBLE_TARGET_COUNT..RecurringSchedule.maximumWeeklyRounds(flexibleRecurringDueMinute)
     val recurringAssigneeId = if (eachSelectedIds.size == 1) eachSelectedIds.single() else ""
     val recurringAssignmentMode = if (isFlexibleMode || (eachSelectedIds.size >= 2 && assignMode == AssignMode.EACH))
         RecurringAssignmentMode.EACH_MEMBER else RecurringAssignmentMode.SHARED

@@ -86,6 +86,8 @@ interface FamilyDao {
         "UPDATE recurring_schedules SET " +
             "assignedToUserId = CASE WHEN taskMode = 'FLEXIBLE_WEEKLY' THEN assignedToUserId ELSE '' END, " +
             "assignedToUserName = CASE WHEN taskMode = 'FLEXIBLE_WEEKLY' THEN assignedToUserName ELSE '' END, " +
+            "assignmentMode = 'SHARED', " +
+            "selectedAssigneeIds = '', " +
             "isActive = CASE WHEN taskMode = 'FLEXIBLE_WEEKLY' THEN 0 ELSE isActive END " +
             "WHERE familyId = :familyId AND assignedToUserId = :userId"
     )

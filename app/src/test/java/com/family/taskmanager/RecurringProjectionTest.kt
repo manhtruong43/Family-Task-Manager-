@@ -100,4 +100,31 @@ class RecurringProjectionTest {
         assertEquals(5, all.size)
         assertEquals(3, mine.size)
     }
+
+    @Test fun flexibleWeeklyProjection_onMonday_includesValidAndOmitsInvalidOrDeparted() {
+        val monday = LocalDate.of(2026, 11, 16)
+        val validFlex = shared.copy(
+            id = "valid-flex", taskMode = TaskMode.FLEXIBLE_WEEKLY,
+            targetCount = 3, dueMinuteOfDay = 20 * 60, assignedToUserId = na.id, assignedToUserName = na.name,
+            isActive = true
+        )
+        val invalidMidnightSeven = validFlex.copy(id = "invalid-7", targetCount = 7, dueMinuteOfDay = 0)
+        val lowTarget = validFlex.copy(id = "invalid-1", targetCount = 1)
+        val sharedFlex = validFlex.copy(
+            id = "invalid-shared", assignedToUserId = "", assignedToUserName = "",
+            assignmentMode = RecurringAssignmentMode.SHARED
+        )
+        val departedFlex = validFlex.copy(id = "departed-flex", assignedToUserId = "ghost", assignedToUserName = "Ghost")
+
+        val all = projectedRecurringTasks(
+            monday, listOf(validFlex, invalidMidnightSeven, lowTarget, sharedFlex, departedFlex),
+            members, na, onlyMine = false, zone = ZoneOffset.UTC
+        )
+        val mine = projectedRecurringTasks(
+            monday, listOf(validFlex, invalidMidnightSeven, lowTarget, sharedFlex, departedFlex),
+            members, na, onlyMine = true, zone = ZoneOffset.UTC
+        )
+        assertEquals(listOf(validFlex.taskIdFor(monday)), all.map { it.id })
+        assertEquals(listOf(validFlex.taskIdFor(monday)), mine.map { it.id })
+    }
 }

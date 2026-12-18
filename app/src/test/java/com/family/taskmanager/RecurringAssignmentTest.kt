@@ -90,25 +90,80 @@ class RecurringAssignmentTest {
         assertEquals("", fallback.assignedToUserId)
         assertEquals("", fallback.assignedToUserName)
 
-        // Người nhận đích danh đã rời nhóm: lịch cố định chuẩn hóa về việc chung, lịch linh hoạt trả rỗng.
+        // Người nhận đích danh đã rời nhóm: lịch cố định chuẩn hóa về việc chung (kể cả khi selectedAssigneeIds còn chứa admin), lịch linh hoạt trả rỗng.
         val departedFixed = schedule.copy(
             assignedToUserId = "ghost", assignedToUserName = "Người cũ",
-            assignmentMode = RecurringAssignmentMode.EACH_MEMBER
+            assignmentMode = RecurringAssignmentMode.EACH_MEMBER,
+            selectedAssigneeIds = listOf(mom.id, dad.id)
         )
         val normalizedFixed = departedFixed.withCurrentManager(members)
+        assertTrue(normalizedFixed.isActive)
+        assertEquals(mom.id, normalizedFixed.createdByUserId)
         assertEquals("", normalizedFixed.assignedToUserId)
         assertEquals("", normalizedFixed.assignedToUserName)
         assertEquals(RecurringAssignmentMode.SHARED, normalizedFixed.assignmentMode)
+        assertTrue(normalizedFixed.selectedAssigneeIds.isEmpty())
         val sharedTask = departedFixed.tasksForOccurrence(day, members, 123L).single()
         assertTrue(sharedTask.openToAll)
         assertEquals("", sharedTask.assignedToUserId)
+
+        // Lịch giao đích danh còn người nhận: dọn assignmentMode/selectedAssigneeIds thừa để không rò sang editor.
+        val liveDedicated = dedicated.copy(selectedAssigneeIds = listOf(mom.id, dad.id))
+        val cleanedLive = liveDedicated.withCurrentManager(members)
+        assertEquals(dad.id, cleanedLive.assignedToUserId)
+        assertEquals(RecurringAssignmentMode.SHARED, cleanedLive.assignmentMode)
+        assertTrue(cleanedLive.selectedAssigneeIds.isEmpty())
 
         val departedFlexible = departedFixed.copy(
             taskMode = com.family.taskmanager.data.model.TaskMode.FLEXIBLE_WEEKLY,
             targetCount = 3
         )
-        assertEquals("ghost", departedFlexible.withCurrentManager(members).assignedToUserId)
+        val cleanedFlex = departedFlexible.withCurrentManager(members)
+        assertFalse(cleanedFlex.isActive)
+        assertEquals("ghost", cleanedFlex.assignedToUserId)
+        assertEquals(RecurringAssignmentMode.SHARED, cleanedFlex.assignmentMode)
+        assertTrue(cleanedFlex.selectedAssigneeIds.isEmpty())
         assertTrue(departedFlexible.tasksForOccurrence(day, members, 123L).isEmpty())
+
+        // Lịch linh hoạt không hợp lệ (7 lượt lúc 00:00 Chủ nhật) cũng tự tạm dừng và không dựng task ảo.
+        val invalidFlex = schedule.copy(
+            taskMode = com.family.taskmanager.data.model.TaskMode.FLEXIBLE_WEEKLY,
+            targetCount = 7,
+            dueMinuteOfDay = 0,
+            assignedToUserId = na.id,
+            assignedToUserName = na.name,
+            isActive = true
+        )
+        assertFalse(invalidFlex.withCurrentManager(members).isActive)
+        assertTrue(invalidFlex.tasksForOccurrence(day, members, 123L).isEmpty())
+
+        // Nhánh managerId == null (Bố là admin duy nhất và đang nhận lịch linh hoạt đích danh): dọn field nhóm thừa.
+        val soleAdminFlex = dedicated.copy(
+            taskMode = com.family.taskmanager.data.model.TaskMode.FLEXIBLE_WEEKLY,
+            targetCount = 3,
+            selectedAssigneeIds = listOf(dad.id, na.id)
+        )
+        val orphanFlex = soleAdminFlex.withCurrentManager(listOf(dad, na))
+        assertFalse(orphanFlex.isActive)
+        assertEquals(dad.id, orphanFlex.assignedToUserId)
+        assertEquals(RecurringAssignmentMode.SHARED, orphanFlex.assignmentMode)
+        assertTrue(orphanFlex.selectedAssigneeIds.isEmpty())
+
+        // Lịch SHARED có selectedAssigneeIds thừa cũng được dọn sạch; familyId rỗng không khớp user tách nhóm.
+        val dirtyShared = schedule.copy(
+            assignmentMode = RecurringAssignmentMode.SHARED,
+            selectedAssigneeIds = listOf(mom.id, na.id)
+        )
+        assertTrue(dirtyShared.withCurrentManager(members).selectedAssigneeIds.isEmpty())
+        val detachedSchedule = schedule.copy(familyId = "", assignedToUserId = mom.id, isActive = true)
+        assertSame(detachedSchedule, detachedSchedule.displayForMembers(listOf(mom.copy(familyId = ""))))
+        assertTrue(detachedSchedule.hasMissingDedicatedRecipient(listOf(mom.copy(familyId = ""))))
+        assertTrue(
+            detachedSchedule.copy(taskMode = com.family.taskmanager.data.model.TaskMode.FLEXIBLE_WEEKLY, targetCount = 3)
+                .shouldAutoPauseFlexible(listOf(mom.copy(familyId = "")))
+        )
+        assertEquals("00:00", RecurringSchedule.formatMinuteOfDay(-1))
+        assertEquals("23:59", RecurringSchedule.formatMinuteOfDay(1500))
     }
 
     @Test
