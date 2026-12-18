@@ -89,6 +89,26 @@ class RecurringAssignmentTest {
         assertTrue(fallback.openToAll)
         assertEquals("", fallback.assignedToUserId)
         assertEquals("", fallback.assignedToUserName)
+
+        // Người nhận đích danh đã rời nhóm: lịch cố định chuẩn hóa về việc chung, lịch linh hoạt trả rỗng.
+        val departedFixed = schedule.copy(
+            assignedToUserId = "ghost", assignedToUserName = "Người cũ",
+            assignmentMode = RecurringAssignmentMode.EACH_MEMBER
+        )
+        val normalizedFixed = departedFixed.withCurrentManager(members)
+        assertEquals("", normalizedFixed.assignedToUserId)
+        assertEquals("", normalizedFixed.assignedToUserName)
+        assertEquals(RecurringAssignmentMode.SHARED, normalizedFixed.assignmentMode)
+        val sharedTask = departedFixed.tasksForOccurrence(day, members, 123L).single()
+        assertTrue(sharedTask.openToAll)
+        assertEquals("", sharedTask.assignedToUserId)
+
+        val departedFlexible = departedFixed.copy(
+            taskMode = com.family.taskmanager.data.model.TaskMode.FLEXIBLE_WEEKLY,
+            targetCount = 3
+        )
+        assertEquals("ghost", departedFlexible.withCurrentManager(members).assignedToUserId)
+        assertTrue(departedFlexible.tasksForOccurrence(day, members, 123L).isEmpty())
     }
 
     @Test

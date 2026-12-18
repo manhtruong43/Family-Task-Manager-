@@ -155,8 +155,20 @@ data class RecurringSchedule(
      */
     fun withCurrentManager(members: List<User>): RecurringSchedule {
         val candidates = managerCandidates(members)
-        if (candidates.any { it.id == createdByUserId }) return this
-        candidates.firstOrNull()?.let { return copy(createdByUserId = it.id) }
+        val managerId = when {
+            candidates.any { it.id == createdByUserId } -> createdByUserId
+            candidates.isNotEmpty() -> candidates.first().id
+            else -> null
+        }
+        if (managerId != null) {
+            return if (!isFlexibleWeekly && hasMissingDedicatedRecipient(members)) copy(
+                createdByUserId = managerId,
+                assignedToUserId = "",
+                assignedToUserName = "",
+                assignmentMode = RecurringAssignmentMode.SHARED,
+                selectedAssigneeIds = emptyList()
+            ) else if (managerId == createdByUserId) this else copy(createdByUserId = managerId)
+        }
         val admins = members.filter { it.familyId == familyId && it.role == UserRole.ADMIN }.distinctBy { it.id }
         // Giữ tương thích lịch cố định cũ. Lịch linh hoạt không được tự mở rộng tập người nhận.
         return if (!isFlexibleWeekly && assignedToUserId.isNotEmpty() && admins.size == 1) copy(

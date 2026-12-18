@@ -220,5 +220,43 @@ class RecurringOwnershipRepositoryTest {
         assertEquals(dad.id, current().createdByUserId)
         assertEquals("", current().assignedToUserId)
         assertEquals(RecurringAssignmentMode.SHARED, current().assignmentMode)
+
+        // Lịch cố định trỏ tới người đã rời nhóm: chuẩn hóa về việc chung khi bật lại / sinh việc / mở editor.
+        val fixedGhost = each.copy(
+            id = "fixed-ghost", createdByUserId = dad.id, isActive = false,
+            assignedToUserId = "ghost", assignedToUserName = "Người cũ",
+            assignmentMode = RecurringAssignmentMode.EACH_MEMBER
+        )
+        db.recurringScheduleDao().upsert(fixedGhost)
+        val editorInitial = prepareRecurringEditor(fixedGhost, members(), dad.id).initial!!
+        assertEquals("", editorInitial.assignedToUserId)
+        assertEquals(RecurringAssignmentMode.SHARED, editorInitial.assignmentMode)
+        assertEquals(RecurringResult.RESUMED, schedules.setActive(dad, fixedGhost.id, true))
+        val resumedFixed = db.recurringScheduleDao().getById(fixedGhost.id)!!
+        assertTrue(resumedFixed.isActive)
+        assertEquals("", resumedFixed.assignedToUserId)
+        assertEquals("", resumedFixed.assignedToUserName)
+        assertEquals(RecurringAssignmentMode.SHARED, resumedFixed.assignmentMode)
+        val fixedTasks = db.taskDao().getTasksByFamily("f").first()
+        assertEquals(1, fixedTasks.size)
+        assertTrue(fixedTasks.single().openToAll)
+        assertEquals("", fixedTasks.single().assignedToUserId)
+
+        // Lịch linh hoạt trỏ tới người đã rời nhóm: từ chối bật lại và tự tạm dừng khi sinh việc.
+        val flexGhost = each.copy(
+            id = "flex-ghost", createdByUserId = dad.id, isActive = false,
+            assignedToUserId = "ghost", assignedToUserName = "Người cũ",
+            assignmentMode = RecurringAssignmentMode.SHARED,
+            taskMode = TaskMode.FLEXIBLE_WEEKLY, targetCount = 3
+        )
+        db.recurringScheduleDao().upsert(flexGhost)
+        assertEquals(RecurringResult.INVALID_ASSIGNEE, schedules.setActive(dad, flexGhost.id, true))
+        assertEquals("ghost", db.recurringScheduleDao().getById(flexGhost.id)!!.assignedToUserId)
+
+        db.recurringScheduleDao().upsert(flexGhost.copy(isActive = true))
+        assertEquals(0, schedules.generateDueTasks())
+        val pausedFlex = db.recurringScheduleDao().getById(flexGhost.id)!!
+        assertFalse(pausedFlex.isActive)
+        assertEquals("ghost", pausedFlex.assignedToUserId)
     }
 }
